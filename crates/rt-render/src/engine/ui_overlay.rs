@@ -1222,6 +1222,131 @@ pub(crate) fn render_heatmap_eq_header(
     )
 }
 
+pub(in crate::engine) fn render_url_dialog(
+    ctx: &egui::Ui,
+    state: &AppState,
+    engine_actions: &mut Vec<EngineAction>,
+) {
+    if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+        engine_actions.push(EngineAction::CloseUrlDialog);
+    }
+    let url_modal_w = (ctx.viewport_rect().width() - 24.0).clamp(260.0, 600.0);
+    let url_modal_max_h = (ctx.viewport_rect().height() - 32.0).clamp(240.0, 500.0);
+    egui::Window::new("Open Stream / Device")
+        .collapsible(false)
+        .resizable(false)
+        .default_width(url_modal_w)
+        .min_width(url_modal_w)
+        .max_width(url_modal_w)
+        .max_height(url_modal_max_h)
+        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+        .show(ctx, |ui| {
+            ui.label(egui::RichText::new("Network Stream / URL:").strong());
+            ui.label("Enter Stream URL (e.g. .pls, .m3u, or direct stream link):");
+            ui.add_space(4.0);
+            let mut url_text = state.url_input_text.clone();
+            let text_resp = ui.add(
+                egui::TextEdit::singleline(&mut url_text)
+                    .desired_width(f32::INFINITY)
+                    .min_size(egui::vec2(0.0, 30.0)),
+            );
+            if state.focus_url_input {
+                text_resp.request_focus();
+                engine_actions.push(EngineAction::ClearFocusUrlInput);
+            }
+            if text_resp.changed() {
+                engine_actions.push(EngineAction::SetUrlInput(url_text.clone()));
+            }
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if (ui
+                        .add_sized([80.0, 30.0], egui::Button::new("Open"))
+                        .clicked()
+                        || (text_resp.lost_focus()
+                            && ui.input(|i| i.key_pressed(egui::Key::Enter))))
+                        && !url_text.is_empty()
+                    {
+                        engine_actions.push(EngineAction::LoadUrl(url_text));
+                    }
+                    if ui
+                        .add_sized([80.0, 30.0], egui::Button::new("Cancel"))
+                        .clicked()
+                    {
+                        engine_actions.push(EngineAction::CloseUrlDialog);
+                    }
+                });
+            });
+
+            ui.separator();
+            ui.label(egui::RichText::new("Audio Input Devices (Microphone / Line-In):").strong());
+            ui.add_space(4.0);
+            let fallback_devs = [crate::audio::SYSTEM_DEFAULT_AUDIO_DEVICE.to_string()];
+            let input_devs: &[String] = if !state.available_input_devices.is_empty() {
+                &state.available_input_devices
+            } else {
+                &fallback_devs
+            };
+            egui::ScrollArea::vertical()
+                .id_salt("url_dialog_input_devices_scroll")
+                .max_height(130.0)
+                .show(ui, |ui| {
+                    for dev in input_devs {
+                        let is_active_mic = state.is_mic_input
+                            && state.selected_audio_device.as_deref() == Some(dev.as_str());
+                        let btn_label = if is_active_mic {
+                            format!("● {} (Active)", dev)
+                        } else {
+                            format!("• {}", dev)
+                        };
+                        let width = ui.available_width();
+                        let mut btn = egui::Button::new(egui::RichText::new(btn_label).color(
+                            if is_active_mic {
+                                egui::Color32::from_rgb(220, 255, 230)
+                            } else {
+                                egui::Color32::from_rgb(230, 220, 250)
+                            },
+                        ))
+                        .truncate();
+                        if is_active_mic {
+                            btn = btn.fill(egui::Color32::from_rgb(30, 95, 60)).stroke(
+                                egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(80, 220, 130)),
+                            );
+                        }
+                        if ui.add_sized([width.max(0.0), 30.0], btn).clicked() {
+                            engine_actions.push(EngineAction::LoadInputDevice(dev.clone()));
+                        }
+                    }
+                });
+
+            if !state.url_history.is_empty() {
+                ui.separator();
+                ui.label(egui::RichText::new("Recent Streams:").strong());
+                egui::ScrollArea::vertical()
+                    .id_salt("url_dialog_recent_streams_scroll")
+                    .max_height(120.0)
+                    .show(ui, |ui| {
+                        for (url, title) in state.url_history.iter().rev() {
+                            ui.horizontal(|ui| {
+                                let width = ui.available_width() - 38.0;
+                                let btn =
+                                    egui::Button::new(format!("{} ({})", title, url)).truncate();
+                                if ui.add_sized([width.max(0.0), 30.0], btn).clicked() {
+                                    engine_actions.push(EngineAction::LoadUrl(url.clone()));
+                                }
+                                if ui
+                                    .add_sized([30.0, 30.0], egui::Button::new("📝"))
+                                    .clicked()
+                                {
+                                    engine_actions.push(EngineAction::EditUrl(url.clone()));
+                                }
+                            });
+                        }
+                    });
+            }
+        });
+}
+
 impl VulkanEngine {
     pub(in crate::engine) fn build_ui_overlay(
         &mut self,
@@ -1243,126 +1368,7 @@ impl VulkanEngine {
             video_info_str,
         } = overlay;
         if state.is_url_dialog_open {
-            let url_modal_w = (ctx.viewport_rect().width() - 24.0).clamp(260.0, 600.0);
-            let url_modal_max_h = (ctx.viewport_rect().height() - 32.0).clamp(240.0, 500.0);
-            egui::Window::new("Open Stream / Device")
-                .collapsible(false)
-                .resizable(false)
-                .default_width(url_modal_w)
-                .min_width(url_modal_w)
-                .max_width(url_modal_w)
-                .max_height(url_modal_max_h)
-                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-                .show(ctx, |ui| {
-                    ui.label(egui::RichText::new("Network Stream / URL:").strong());
-                    ui.label("Enter Stream URL (e.g. .pls, .m3u, or direct stream link):");
-                    ui.add_space(4.0);
-                    let mut url_text = state.url_input_text.clone();
-                    let text_resp = ui.add(
-                        egui::TextEdit::singleline(&mut url_text)
-                            .desired_width(f32::INFINITY)
-                            .min_size(egui::vec2(0.0, 30.0)),
-                    );
-                    if state.focus_url_input {
-                        text_resp.request_focus();
-                        engine_actions.push(EngineAction::ClearFocusUrlInput);
-                    }
-                    if text_resp.changed() {
-                        engine_actions.push(EngineAction::SetUrlInput(url_text.clone()));
-                    }
-                    ui.add_space(8.0);
-                    ui.horizontal(|ui| {
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if (ui
-                                .add_sized([80.0, 30.0], egui::Button::new("Open"))
-                                .clicked()
-                                || (text_resp.lost_focus()
-                                    && ui.input(|i| i.key_pressed(egui::Key::Enter))))
-                                && !url_text.is_empty()
-                            {
-                                engine_actions.push(EngineAction::LoadUrl(url_text));
-                            }
-                            if ui
-                                .add_sized([80.0, 30.0], egui::Button::new("Cancel"))
-                                .clicked()
-                            {
-                                engine_actions.push(EngineAction::CloseUrlDialog);
-                            }
-                        });
-                    });
-
-                    ui.separator();
-                    ui.label(
-                        egui::RichText::new("Audio Input Devices (Microphone / Line-In):").strong(),
-                    );
-                    ui.add_space(4.0);
-                    let fallback_devs = [crate::audio::SYSTEM_DEFAULT_AUDIO_DEVICE.to_string()];
-                    let input_devs: &[String] = if !state.available_input_devices.is_empty() {
-                        &state.available_input_devices
-                    } else {
-                        &fallback_devs
-                    };
-                    egui::ScrollArea::vertical()
-                        .id_salt("url_dialog_input_devices_scroll")
-                        .max_height(130.0)
-                        .show(ui, |ui| {
-                            for dev in input_devs {
-                                let is_active_mic = state.is_mic_input
-                                    && state.selected_audio_device.as_deref() == Some(dev.as_str());
-                                let btn_label = if is_active_mic {
-                                    format!("● {} (Active)", dev)
-                                } else {
-                                    format!("• {}", dev)
-                                };
-                                let width = ui.available_width();
-                                let mut btn = egui::Button::new(
-                                    egui::RichText::new(btn_label).color(if is_active_mic {
-                                        egui::Color32::from_rgb(220, 255, 230)
-                                    } else {
-                                        egui::Color32::from_rgb(230, 220, 250)
-                                    }),
-                                )
-                                .truncate();
-                                if is_active_mic {
-                                    btn = btn.fill(egui::Color32::from_rgb(30, 95, 60)).stroke(
-                                        egui::Stroke::new(
-                                            1.0_f32,
-                                            egui::Color32::from_rgb(80, 220, 130),
-                                        ),
-                                    );
-                                }
-                                if ui.add_sized([width.max(0.0), 30.0], btn).clicked() {
-                                    engine_actions.push(EngineAction::LoadInputDevice(dev.clone()));
-                                }
-                            }
-                        });
-
-                    if !state.url_history.is_empty() {
-                        ui.separator();
-                        ui.label(egui::RichText::new("Recent Streams:").strong());
-                        egui::ScrollArea::vertical()
-                            .id_salt("url_dialog_recent_streams_scroll")
-                            .max_height(120.0)
-                            .show(ui, |ui| {
-                                for (url, title) in state.url_history.iter().rev() {
-                                    ui.horizontal(|ui| {
-                                        let width = ui.available_width() - 38.0;
-                                        let btn = egui::Button::new(format!("{} ({})", title, url))
-                                            .truncate();
-                                        if ui.add_sized([width.max(0.0), 30.0], btn).clicked() {
-                                            engine_actions.push(EngineAction::LoadUrl(url.clone()));
-                                        }
-                                        if ui
-                                            .add_sized([30.0, 30.0], egui::Button::new("📝"))
-                                            .clicked()
-                                        {
-                                            engine_actions.push(EngineAction::EditUrl(url.clone()));
-                                        }
-                                    });
-                                }
-                            });
-                    }
-                });
+            render_url_dialog(ctx, state, engine_actions);
         }
 
         if state.show_stats {
@@ -2240,9 +2246,9 @@ impl VulkanEngine {
                                     if show_touch {
                                         let gestures: [(&str, &str); 6] = [
                                             ("Swipe L / R", "Switch Visualizers"),
-                                            ("Swipe U / D", "Tabs / Fullscreen Video"),
-                                            ("Single Tap", "Play / Pause"),
-                                            ("Double Tap", "Toggle HUD Visibility"),
+                                            ("Swipe U / D", "Variants / Video / HUD"),
+                                            ("Bottom Edge Drag", "Scrub Timeline"),
+                                            ("Single / Double Tap", "Play/Pause • HUD"),
                                             ("2-Finger Tap", "Cycle Audio Track"),
                                             ("3-Finger Tap", "Toggle Engine Stats"),
                                         ];
@@ -2342,10 +2348,12 @@ impl VulkanEngine {
                                                             kb_shortcut("m", "Visualizer Modules");
                                                             kb_shortcut(
                                                                 "left/right",
-                                                                "Seek Timeline",
+                                                                "Seek (±5/30/60s)",
                                                             );
+                                                            kb_shortcut(", / .", "Step Frame");
                                                             kb_shortcut("tab", "Toggle HUD");
                                                             kb_shortcut("up/down", "Cycle Vis");
+                                                            kb_shortcut("c", "Vis Variant / Cam");
                                                             kb_shortcut("s", "Toggle Stats");
                                                             kb_shortcut(
                                                                 &format!("{}q / esc", ctrl_mod),
@@ -2438,6 +2446,10 @@ impl VulkanEngine {
                                                             gp_shortcut("L2 / R2", "Analog Scrub");
                                                             gp_shortcut("L3", "Toggle HUD");
                                                             gp_shortcut("D-Pad U/D", "Cycle Vis");
+                                                            gp_shortcut(
+                                                                "R-Stick L/R",
+                                                                "Vis Variant / Cam",
+                                                            );
                                                             gp_shortcut("B", "Toggle Stats");
                                                             gp_shortcut("Select", "Quit");
                                                             gp_shortcut("Start", "Fullscreen");

@@ -61,6 +61,28 @@ Root: HKA; Subkey: "Software\Classes\Applications\rusttracker.exe\SupportedTypes
 Root: HKA; Subkey: "Software\Classes\Applications\rusttracker.exe\SupportedTypes"; ValueType: string; ValueName: ".med"; ValueData: ""; Flags: uninsdeletevalue
 Root: HKA; Subkey: "Software\Classes\Applications\rusttracker.exe\SupportedTypes"; ValueType: string; ValueName: ".okt"; ValueData: ""; Flags: uninsdeletevalue
 Root: HKA; Subkey: "Software\Classes\Applications\rusttracker.exe\SupportedTypes"; ValueType: string; ValueName: ".psm"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\Applications\rusttracker.exe\SupportedTypes"; ValueType: string; ValueName: ".far"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\Applications\rusttracker.exe\SupportedTypes"; ValueType: string; ValueName: ".ult"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\Applications\rusttracker.exe\SupportedTypes"; ValueType: string; ValueName: ".amf"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\Applications\rusttracker.exe\SupportedTypes"; ValueType: string; ValueName: ".dsm"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\Applications\rusttracker.exe\SupportedTypes"; ValueType: string; ValueName: ".umx"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\Applications\rusttracker.exe\SupportedTypes"; ValueType: string; ValueName: ".mo3"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\Applications\rusttracker.exe\SupportedTypes"; ValueType: string; ValueName: ".ptm"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\Applications\rusttracker.exe\SupportedTypes"; ValueType: string; ValueName: ".mdl"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\Applications\rusttracker.exe\SupportedTypes"; ValueType: string; ValueName: ".ams"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\Applications\rusttracker.exe\SupportedTypes"; ValueType: string; ValueName: ".dbm"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\Applications\rusttracker.exe\SupportedTypes"; ValueType: string; ValueName: ".digi"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\Applications\rusttracker.exe\SupportedTypes"; ValueType: string; ValueName: ".dmf"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\Applications\rusttracker.exe\SupportedTypes"; ValueType: string; ValueName: ".dtm"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\Applications\rusttracker.exe\SupportedTypes"; ValueType: string; ValueName: ".gdm"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\Applications\rusttracker.exe\SupportedTypes"; ValueType: string; ValueName: ".imf"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\Applications\rusttracker.exe\SupportedTypes"; ValueType: string; ValueName: ".j2b"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\Applications\rusttracker.exe\SupportedTypes"; ValueType: string; ValueName: ".m15"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\Applications\rusttracker.exe\SupportedTypes"; ValueType: string; ValueName: ".nst"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\Applications\rusttracker.exe\SupportedTypes"; ValueType: string; ValueName: ".plm"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\Applications\rusttracker.exe\SupportedTypes"; ValueType: string; ValueName: ".sfx"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\Applications\rusttracker.exe\SupportedTypes"; ValueType: string; ValueName: ".stk"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\Applications\rusttracker.exe\SupportedTypes"; ValueType: string; ValueName: ".wow"; ValueData: ""; Flags: uninsdeletevalue
 Root: HKA; Subkey: "Software\Classes\Applications\rusttracker.exe\SupportedTypes"; ValueType: string; ValueName: ".flac"; ValueData: ""; Flags: uninsdeletevalue
 Root: HKA; Subkey: "Software\Classes\Applications\rusttracker.exe\SupportedTypes"; ValueType: string; ValueName: ".wav"; ValueData: ""; Flags: uninsdeletevalue
 Root: HKA; Subkey: "Software\Classes\Applications\rusttracker.exe\SupportedTypes"; ValueType: string; ValueName: ".mp3"; ValueData: ""; Flags: uninsdeletevalue
@@ -68,16 +90,38 @@ Root: HKA; Subkey: "Software\Classes\Applications\rusttracker.exe\SupportedTypes
 Root: HKA; Subkey: "Software\Classes\Applications\rusttracker.exe\SupportedTypes"; ValueType: string; ValueName: ".opus"; ValueData: ""; Flags: uninsdeletevalue
 Root: HKA; Subkey: "Software\Classes\Applications\rusttracker.exe\SupportedTypes"; ValueType: string; ValueName: ".aac"; ValueData: ""; Flags: uninsdeletevalue
 Root: HKA; Subkey: "Software\Classes\Applications\rusttracker.exe\SupportedTypes"; ValueType: string; ValueName: ".m4a"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\Applications\rusttracker.exe\SupportedTypes"; ValueType: string; ValueName: ".mka"; ValueData: ""; Flags: uninsdeletevalue
 Root: HKA; Subkey: "Software\Classes\Applications\rusttracker.exe\SupportedTypes"; ValueType: string; ValueName: ".mid"; ValueData: ""; Flags: uninsdeletevalue
 Root: HKA; Subkey: "Software\Classes\Applications\rusttracker.exe\SupportedTypes"; ValueType: string; ValueName: ".midi"; ValueData: ""; Flags: uninsdeletevalue
 Root: HKA; Subkey: "Software\Classes\Applications\rusttracker.exe\SupportedTypes"; ValueType: string; ValueName: ".aif"; ValueData: ""; Flags: uninsdeletevalue
 Root: HKA; Subkey: "Software\Classes\Applications\rusttracker.exe\SupportedTypes"; ValueType: string; ValueName: ".aiff"; ValueData: ""; Flags: uninsdeletevalue
 Root: HKA; Subkey: "Software\Classes\Applications\rusttracker.exe\SupportedTypes"; ValueType: string; ValueName: ".wma"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\Applications\rusttracker.exe\SupportedTypes"; ValueType: string; ValueName: ".ac3"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\Applications\rusttracker.exe\SupportedTypes"; ValueType: string; ValueName: ".eac3"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\Applications\rusttracker.exe\SupportedTypes"; ValueType: string; ValueName: ".dts"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\Applications\rusttracker.exe\SupportedTypes"; ValueType: string; ValueName: ".dtshd"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\Applications\rusttracker.exe\SupportedTypes"; ValueType: string; ValueName: ".thd"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\Applications\rusttracker.exe\SupportedTypes"; ValueType: string; ValueName: ".truehd"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\Applications\rusttracker.exe\SupportedTypes"; ValueType: string; ValueName: ".mlp"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\Applications\rusttracker.exe\SupportedTypes"; ValueType: string; ValueName: ".iamf"; ValueData: ""; Flags: uninsdeletevalue
 Root: HKA; Subkey: "Software\Classes\Applications\rusttracker.exe\SupportedTypes"; ValueType: string; ValueName: ".mp4"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\Applications\rusttracker.exe\SupportedTypes"; ValueType: string; ValueName: ".m4v"; ValueData: ""; Flags: uninsdeletevalue
 Root: HKA; Subkey: "Software\Classes\Applications\rusttracker.exe\SupportedTypes"; ValueType: string; ValueName: ".mkv"; ValueData: ""; Flags: uninsdeletevalue
 Root: HKA; Subkey: "Software\Classes\Applications\rusttracker.exe\SupportedTypes"; ValueType: string; ValueName: ".webm"; ValueData: ""; Flags: uninsdeletevalue
 Root: HKA; Subkey: "Software\Classes\Applications\rusttracker.exe\SupportedTypes"; ValueType: string; ValueName: ".avi"; ValueData: ""; Flags: uninsdeletevalue
 Root: HKA; Subkey: "Software\Classes\Applications\rusttracker.exe\SupportedTypes"; ValueType: string; ValueName: ".mov"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\Applications\rusttracker.exe\SupportedTypes"; ValueType: string; ValueName: ".ts"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\Applications\rusttracker.exe\SupportedTypes"; ValueType: string; ValueName: ".m2ts"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\Applications\rusttracker.exe\SupportedTypes"; ValueType: string; ValueName: ".mts"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\Applications\rusttracker.exe\SupportedTypes"; ValueType: string; ValueName: ".flv"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\Applications\rusttracker.exe\SupportedTypes"; ValueType: string; ValueName: ".wmv"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\Applications\rusttracker.exe\SupportedTypes"; ValueType: string; ValueName: ".mpg"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\Applications\rusttracker.exe\SupportedTypes"; ValueType: string; ValueName: ".mpeg"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\Applications\rusttracker.exe\SupportedTypes"; ValueType: string; ValueName: ".ogv"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\Applications\rusttracker.exe\SupportedTypes"; ValueType: string; ValueName: ".3gp"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\Applications\rusttracker.exe\SupportedTypes"; ValueType: string; ValueName: ".vob"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\Applications\rusttracker.exe\SupportedTypes"; ValueType: string; ValueName: ".aob"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\Applications\rusttracker.exe\SupportedTypes"; ValueType: string; ValueName: ".iso"; ValueData: ""; Flags: uninsdeletevalue
 Root: HKA; Subkey: "Software\Classes\Applications\rusttracker.exe\SupportedTypes"; ValueType: string; ValueName: ".pls"; ValueData: ""; Flags: uninsdeletevalue
 Root: HKA; Subkey: "Software\Classes\Applications\rusttracker.exe\SupportedTypes"; ValueType: string; ValueName: ".m3u"; ValueData: ""; Flags: uninsdeletevalue
 Root: HKA; Subkey: "Software\Classes\Applications\rusttracker.exe\SupportedTypes"; ValueType: string; ValueName: ".m3u8"; ValueData: ""; Flags: uninsdeletevalue
@@ -142,6 +186,50 @@ Root: HKA; Subkey: "Software\Classes\.okt\OpenWithProgids"; ValueType: string; V
 Root: HKA; Subkey: "Software\Classes\.okt"; ValueType: string; ValueName: ""; ValueData: "RustTracker.TrackerModule"; Flags: uninsdeletevalue; Tasks: assoc_tracker
 Root: HKA; Subkey: "Software\Classes\.psm\OpenWithProgids"; ValueType: string; ValueName: "RustTracker.TrackerModule"; ValueData: ""; Flags: uninsdeletevalue
 Root: HKA; Subkey: "Software\Classes\.psm"; ValueType: string; ValueName: ""; ValueData: "RustTracker.TrackerModule"; Flags: uninsdeletevalue; Tasks: assoc_tracker
+Root: HKA; Subkey: "Software\Classes\.far\OpenWithProgids"; ValueType: string; ValueName: "RustTracker.TrackerModule"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.far"; ValueType: string; ValueName: ""; ValueData: "RustTracker.TrackerModule"; Flags: uninsdeletevalue; Tasks: assoc_tracker
+Root: HKA; Subkey: "Software\Classes\.ult\OpenWithProgids"; ValueType: string; ValueName: "RustTracker.TrackerModule"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.ult"; ValueType: string; ValueName: ""; ValueData: "RustTracker.TrackerModule"; Flags: uninsdeletevalue; Tasks: assoc_tracker
+Root: HKA; Subkey: "Software\Classes\.amf\OpenWithProgids"; ValueType: string; ValueName: "RustTracker.TrackerModule"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.amf"; ValueType: string; ValueName: ""; ValueData: "RustTracker.TrackerModule"; Flags: uninsdeletevalue; Tasks: assoc_tracker
+Root: HKA; Subkey: "Software\Classes\.dsm\OpenWithProgids"; ValueType: string; ValueName: "RustTracker.TrackerModule"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.dsm"; ValueType: string; ValueName: ""; ValueData: "RustTracker.TrackerModule"; Flags: uninsdeletevalue; Tasks: assoc_tracker
+Root: HKA; Subkey: "Software\Classes\.umx\OpenWithProgids"; ValueType: string; ValueName: "RustTracker.TrackerModule"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.umx"; ValueType: string; ValueName: ""; ValueData: "RustTracker.TrackerModule"; Flags: uninsdeletevalue; Tasks: assoc_tracker
+Root: HKA; Subkey: "Software\Classes\.mo3\OpenWithProgids"; ValueType: string; ValueName: "RustTracker.TrackerModule"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.mo3"; ValueType: string; ValueName: ""; ValueData: "RustTracker.TrackerModule"; Flags: uninsdeletevalue; Tasks: assoc_tracker
+Root: HKA; Subkey: "Software\Classes\.ptm\OpenWithProgids"; ValueType: string; ValueName: "RustTracker.TrackerModule"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.ptm"; ValueType: string; ValueName: ""; ValueData: "RustTracker.TrackerModule"; Flags: uninsdeletevalue; Tasks: assoc_tracker
+Root: HKA; Subkey: "Software\Classes\.mdl\OpenWithProgids"; ValueType: string; ValueName: "RustTracker.TrackerModule"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.mdl"; ValueType: string; ValueName: ""; ValueData: "RustTracker.TrackerModule"; Flags: uninsdeletevalue; Tasks: assoc_tracker
+Root: HKA; Subkey: "Software\Classes\.ams\OpenWithProgids"; ValueType: string; ValueName: "RustTracker.TrackerModule"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.ams"; ValueType: string; ValueName: ""; ValueData: "RustTracker.TrackerModule"; Flags: uninsdeletevalue; Tasks: assoc_tracker
+Root: HKA; Subkey: "Software\Classes\.dbm\OpenWithProgids"; ValueType: string; ValueName: "RustTracker.TrackerModule"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.dbm"; ValueType: string; ValueName: ""; ValueData: "RustTracker.TrackerModule"; Flags: uninsdeletevalue; Tasks: assoc_tracker
+Root: HKA; Subkey: "Software\Classes\.digi\OpenWithProgids"; ValueType: string; ValueName: "RustTracker.TrackerModule"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.digi"; ValueType: string; ValueName: ""; ValueData: "RustTracker.TrackerModule"; Flags: uninsdeletevalue; Tasks: assoc_tracker
+Root: HKA; Subkey: "Software\Classes\.dmf\OpenWithProgids"; ValueType: string; ValueName: "RustTracker.TrackerModule"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.dmf"; ValueType: string; ValueName: ""; ValueData: "RustTracker.TrackerModule"; Flags: uninsdeletevalue; Tasks: assoc_tracker
+Root: HKA; Subkey: "Software\Classes\.dtm\OpenWithProgids"; ValueType: string; ValueName: "RustTracker.TrackerModule"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.dtm"; ValueType: string; ValueName: ""; ValueData: "RustTracker.TrackerModule"; Flags: uninsdeletevalue; Tasks: assoc_tracker
+Root: HKA; Subkey: "Software\Classes\.gdm\OpenWithProgids"; ValueType: string; ValueName: "RustTracker.TrackerModule"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.gdm"; ValueType: string; ValueName: ""; ValueData: "RustTracker.TrackerModule"; Flags: uninsdeletevalue; Tasks: assoc_tracker
+Root: HKA; Subkey: "Software\Classes\.imf\OpenWithProgids"; ValueType: string; ValueName: "RustTracker.TrackerModule"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.imf"; ValueType: string; ValueName: ""; ValueData: "RustTracker.TrackerModule"; Flags: uninsdeletevalue; Tasks: assoc_tracker
+Root: HKA; Subkey: "Software\Classes\.j2b\OpenWithProgids"; ValueType: string; ValueName: "RustTracker.TrackerModule"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.j2b"; ValueType: string; ValueName: ""; ValueData: "RustTracker.TrackerModule"; Flags: uninsdeletevalue; Tasks: assoc_tracker
+Root: HKA; Subkey: "Software\Classes\.m15\OpenWithProgids"; ValueType: string; ValueName: "RustTracker.TrackerModule"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.m15"; ValueType: string; ValueName: ""; ValueData: "RustTracker.TrackerModule"; Flags: uninsdeletevalue; Tasks: assoc_tracker
+Root: HKA; Subkey: "Software\Classes\.nst\OpenWithProgids"; ValueType: string; ValueName: "RustTracker.TrackerModule"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.nst"; ValueType: string; ValueName: ""; ValueData: "RustTracker.TrackerModule"; Flags: uninsdeletevalue; Tasks: assoc_tracker
+Root: HKA; Subkey: "Software\Classes\.plm\OpenWithProgids"; ValueType: string; ValueName: "RustTracker.TrackerModule"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.plm"; ValueType: string; ValueName: ""; ValueData: "RustTracker.TrackerModule"; Flags: uninsdeletevalue; Tasks: assoc_tracker
+Root: HKA; Subkey: "Software\Classes\.sfx\OpenWithProgids"; ValueType: string; ValueName: "RustTracker.TrackerModule"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.sfx"; ValueType: string; ValueName: ""; ValueData: "RustTracker.TrackerModule"; Flags: uninsdeletevalue; Tasks: assoc_tracker
+Root: HKA; Subkey: "Software\Classes\.stk\OpenWithProgids"; ValueType: string; ValueName: "RustTracker.TrackerModule"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.stk"; ValueType: string; ValueName: ""; ValueData: "RustTracker.TrackerModule"; Flags: uninsdeletevalue; Tasks: assoc_tracker
+Root: HKA; Subkey: "Software\Classes\.wow\OpenWithProgids"; ValueType: string; ValueName: "RustTracker.TrackerModule"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.wow"; ValueType: string; ValueName: ""; ValueData: "RustTracker.TrackerModule"; Flags: uninsdeletevalue; Tasks: assoc_tracker
 
 ; File Association Mappings - Audio Files
 Root: HKA; Subkey: "Software\Classes\.flac\OpenWithProgids"; ValueType: string; ValueName: "RustTracker.AudioFile"; ValueData: ""; Flags: uninsdeletevalue

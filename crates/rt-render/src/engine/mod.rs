@@ -11,11 +11,11 @@ mod types;
 mod ui_overlay;
 
 pub use flip_disc::*;
+pub(crate) use meshes::generate_vumeter_rack_mesh;
 pub use meshes::{
     generate_biolum_ocean_mesh, generate_glass_lyrics_mesh, generate_lamp_mesh,
     generate_neon_room_mesh, generate_synthwave_racer_mesh,
 };
-pub(crate) use meshes::generate_vumeter_rack_mesh;
 pub(crate) use splash::{SplashCache, StatsDisplayCache};
 pub use types::*;
 
@@ -297,7 +297,7 @@ impl VulkanEngine {
             .request_device(&wgpu::DeviceDescriptor {
                 label: None,
                 required_features,
-                required_limits: wgpu::Limits::default(),
+                required_limits: wgpu::Limits::default().using_resolution(adapter.limits()),
                 memory_hints: wgpu::MemoryHints::default(),
                 ..Default::default()
             })
@@ -2877,18 +2877,7 @@ impl VulkanEngine {
             fire_intensity: 0.0,
             splash_cache: SplashCache::default(),
             stats_cache: StatsDisplayCache::default(),
-            is_game_mode: std::env::var("XDG_CURRENT_DESKTOP")
-                .unwrap_or_default()
-                .eq_ignore_ascii_case("gamescope")
-                || std::env::var("XDG_SESSION_DESKTOP")
-                    .unwrap_or_default()
-                    .eq_ignore_ascii_case("gamescope")
-                || std::env::var("STEAM_DECK").is_ok()
-                || std::env::var("SteamDeck").is_ok()
-                || std::env::var("SteamOS").is_ok()
-                || std::fs::read_to_string("/sys/class/dmi/id/sys_vendor")
-                    .map(|v| v.trim().eq_ignore_ascii_case("valve"))
-                    .unwrap_or(false),
+            is_game_mode: crate::state::is_steam_game_mode(),
             last_steps_to_fill: 0,
             last_aspect_ratio: size.width as f32 / size.height.max(1) as f32,
         };
@@ -4780,24 +4769,24 @@ impl VulkanEngine {
             {
                 let slice = read_buffer.slice(..);
                 if let Ok(data) = slice.get_mapped_range() {
-                    let fft_start: u64 = u64::from_le_bytes(data[0..8].try_into().unwrap());
-                    let fft_end: u64 = u64::from_le_bytes(data[8..16].try_into().unwrap());
+                    let mut ts = [0u64; 6];
+                    for (dst, &bytes) in ts.iter_mut().zip(data.as_chunks::<8>().0) {
+                        *dst = u64::from_le_bytes(bytes);
+                    }
+
+                    let [fft_start, fft_end, fire_start, fire_end, vis_start, vis_end] = ts;
                     if fft_end > fft_start {
                         let elapsed_ns = (fft_end - fft_start) as f32 * self.timestamp_period;
                         fft_shader_time_us = Some(elapsed_ns / 1_000.0);
                         self.cached_fft_us = fft_shader_time_us;
                     }
 
-                    let fire_start: u64 = u64::from_le_bytes(data[16..24].try_into().unwrap());
-                    let fire_end: u64 = u64::from_le_bytes(data[24..32].try_into().unwrap());
                     if fire_end > fire_start {
                         let elapsed_ns = (fire_end - fire_start) as f32 * self.timestamp_period;
                         fire_shader_time_us = Some(elapsed_ns / 1_000.0);
                         self.cached_fire_us = fire_shader_time_us;
                     }
 
-                    let vis_start: u64 = u64::from_le_bytes(data[32..40].try_into().unwrap());
-                    let vis_end: u64 = u64::from_le_bytes(data[40..48].try_into().unwrap());
                     if vis_end > vis_start {
                         let elapsed_ns = (vis_end - vis_start) as f32 * self.timestamp_period;
                         vis_shader_time_us = Some(elapsed_ns / 1_000.0);

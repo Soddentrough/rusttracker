@@ -163,6 +163,8 @@ fn link_libopenmpt() {
 }
 
 fn main() {
-    build_libmpeghe();
+    if env::var_os("CARGO_FEATURE_MPEGH").is_some() {
+        build_libmpeghe();
+    }
     link_libopenmpt();
 }

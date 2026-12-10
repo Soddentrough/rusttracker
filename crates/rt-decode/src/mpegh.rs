@@ -38,11 +38,16 @@ pub const MHAS_PACTYP_MPEGH3DAFRAME: u32 = 2;
 pub const MHAS_PACTYP_SYNC: u32 = 6;
 pub const MHAS_SYNC_BYTE: u8 = 0xA5;
 
+/// Whether the native `libmpeghe` 7.1.4 MPEG-H 3D Audio encoder was compiled in.
+pub const MPEGH_ENCODER_COMPILED: bool = cfg!(feature = "mpegh");
+
+#[cfg(feature = "mpegh")]
 #[repr(C)]
 struct RustMpeghEncCtx {
     _private: [u8; 0],
 }
 
+#[cfg(feature = "mpegh")]
 unsafe extern "C" {
     fn rust_mpegh_enc_create(
         num_channels: i32,
@@ -307,6 +312,7 @@ pub fn remap_rusttracker_714_to_cicp19(rt: &[f32; 12]) -> [f32; 12] {
 
 /// Real-time 12-channel `7.1.4` (`11.1`, CICP 19) MPEG-H 3D Audio LC Profile encoder
 /// with integrated MHAS packetizer and IEC 61937-13 HDMI bitstream framing.
+#[cfg(feature = "mpegh")]
 pub struct Mpegh714Encoder {
     ctx: *mut RustMpeghEncCtx,
     raw_asc: Vec<u8>,
@@ -320,8 +326,10 @@ pub struct Mpegh714Encoder {
 
 // Safety: Each `Mpegh714Encoder` instance owns its private heap-allocated `RustMpeghEncCtx`
 // and does not share mutable global state.
+#[cfg(feature = "mpegh")]
 unsafe impl Send for Mpegh714Encoder {}
 
+#[cfg(feature = "mpegh")]
 impl Mpegh714Encoder {
     /// Creates a new real-time 12-channel (`7.1.4`, CICP 19) MPEG-H 3D Audio encoder at 48,000 Hz.
     /// - `rate_factor`: `4` (for 2ch @ 192 kHz IEC 60958 carrier) or `16` (for 8ch @ 192 kHz HBR carrier).
@@ -493,6 +501,7 @@ impl Mpegh714Encoder {
     }
 }
 
+#[cfg(feature = "mpegh")]
 impl Drop for Mpegh714Encoder {
     fn drop(&mut self) {
         if !self.ctx.is_null() {
@@ -504,10 +513,80 @@ impl Drop for Mpegh714Encoder {
     }
 }
 
+/// Stub `Mpegh714Encoder` when compiled without the `mpegh` Cargo feature
+/// (e.g., standalone bundles linking GPL-configured FFmpeg without `libmpeghe`).
+#[cfg(not(feature = "mpegh"))]
+pub struct Mpegh714Encoder;
+
+#[cfg(not(feature = "mpegh"))]
+impl Mpegh714Encoder {
+    pub fn new(_rate_factor: u8, _swap_bytes_s16le: bool) -> Result<Self> {
+        Err(anyhow!(
+            "MPEG-H 3D Audio encoder disabled (built without the `mpegh` feature)"
+        ))
+    }
+
+    pub fn with_bitrate(_bitrate: i32, _rate_factor: u8, _swap_bytes_s16le: bool) -> Result<Self> {
+        Err(anyhow!(
+            "MPEG-H 3D Audio encoder disabled (built without the `mpegh` feature)"
+        ))
+    }
+
+    #[inline]
+    pub fn raw_asc(&self) -> &[u8] {
+        &[]
+    }
+
+    #[inline]
+    pub fn frame_length(&self) -> usize {
+        MPEGH_FRAME_SAMPLES
+    }
+
+    #[inline]
+    pub fn iec_burst_size_bytes(&self) -> usize {
+        0
+    }
+
+    #[inline]
+    pub fn clear_accumulator(&mut self) {}
+
+    #[inline]
+    pub fn push_rusttracker_714_frame(
+        &mut self,
+        _rt_channels: &[f32; 12],
+        _out_iec_queue: &mut VecDeque<u8>,
+    ) -> Result<bool> {
+        Err(anyhow!(
+            "MPEG-H 3D Audio encoder disabled (built without the `mpegh` feature)"
+        ))
+    }
+
+    pub fn push_cicp19_frame(
+        &mut self,
+        _cicp19_channels: &[f32; 12],
+        _out_iec_queue: &mut VecDeque<u8>,
+    ) -> Result<bool> {
+        Err(anyhow!(
+            "MPEG-H 3D Audio encoder disabled (built without the `mpegh` feature)"
+        ))
+    }
+
+    #[inline]
+    pub fn last_mhas_bytes(&self) -> &[u8] {
+        &[]
+    }
+
+    #[inline]
+    pub fn last_iec_burst(&self) -> &[u8] {
+        &[]
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    #[cfg(feature = "mpegh")]
     #[test]
     fn test_mpegh_714_encoder_and_iec61937_13_framing() {
         let mut enc = Mpegh714Encoder::new(4, true).expect("Mpegh714Encoder::new should succeed");
@@ -652,6 +731,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "mpegh")]
     #[test]
     fn test_mpegh_encoder_clear_accumulator_and_multiframe_sequence() {
         let mut enc = Mpegh714Encoder::new(4, true).expect("Mpegh714Encoder::new");

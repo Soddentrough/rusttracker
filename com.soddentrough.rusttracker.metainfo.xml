@@ -11,7 +11,7 @@
       RustTracker is a high-performance, real-time audio visualizer, video player, and tracker module player built in Rust with Vulkan/WGPU hardware acceleration.
     </p>
     <p>
-      It features 19 cinematic compute and fragment shader visualizers (Quantum FLIP Ferrofluid, Acoustic Glass Water Chamber, 3D Glass Water Lyrics, Prismatic Spectrum Canyon, Synthwave 3D Racer, Retro VU Meters, Bioluminescent Waves, CRT Oscilloscope, and more), a low-latency multi-threaded audio/DSP pipeline, support for classic tracker modules (.MOD, .XM, .S3M, .IT) with a real-time pattern viewer, lossless and compressed audio (FLAC, MP3, WAV, OGG, Opus), multi-track video playback, and real-time lyrics synchronization.
+      It features 20 cinematic compute and fragment shader visualizers (Quantum Ferrofluid, Acoustic Glass Water Chamber, 3D Glass Water Lyrics, Prismatic Spectrum Canyon, Synthwave 3D Racer, Retro VU Meters, Bioluminescent Waves, CRT Oscilloscope, Mechanical Flip-Disc, and more), a low-latency multi-threaded audio/DSP pipeline, support for classic tracker modules (.MOD, .XM, .S3M, .IT) with a real-time pattern viewer, lossless and compressed audio (FLAC, MP3, WAV, OGG, Opus), multi-track video playback, and real-time lyrics synchronization.
     </p>
   </description>
   

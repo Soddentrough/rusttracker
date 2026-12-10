@@ -80,6 +80,8 @@ jobs:
         sudo apt-get install -y gcc g++ binutils pkg-config libasound2-dev libwayland-dev libx11-dev libxkbcommon-x11-dev libudev-dev libavcodec-dev libavformat-dev libavutil-dev libavdevice-dev libavfilter-dev libswresample-dev libswscale-dev libopenmpt-dev clang libclang-dev
         
     - name: Build RustTracker
+      # NOTE: Distro FFmpeg packages bundled into AppImages may be GPL-configured; pass
+      # `--no-default-features` if redistributing standalone bundles without `libmpeghe`.
       env:
         CARGO_PROFILE_RELEASE_LTO: "true"
         CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "1"

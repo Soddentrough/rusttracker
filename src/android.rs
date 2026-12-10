@@ -652,22 +652,8 @@ impl ApplicationHandler<AppCustomEvent> for AndroidRustTrackerApp {
 
                 // Check for single tap timeout
                 if let Some(gesture) = self.touch_controller.update_pending_tap() {
-                    let is_track_info_open_btn = if let TouchGesture::SingleTap { x, y } = gesture {
-                        let is_portrait = size.width < size.height;
-                        let st = self.app_state.lock().unwrap();
-                        let in_info_hdr = if is_portrait {
-                            st.mobile_hud_tab == crate::state::MobileHudTab::Info
-                                && x > (size.width as f32 * 0.76)
-                        } else {
-                            st.show_hud && st.video_mode == 0 && x > (size.width as f32 * 0.88)
-                        };
-                        in_info_hdr && y < (115.0 * scale_factor)
-                    } else {
-                        false
-                    };
-                    let wants_pointer = (self.egui_ctx.egui_wants_pointer_input()
-                        || self.egui_ctx.is_pointer_over_egui())
-                        && !is_track_info_open_btn;
+                    let wants_pointer = self.egui_ctx.egui_wants_pointer_input()
+                        || self.egui_ctx.is_pointer_over_egui();
                     if !wants_pointer
                         && let Some(EngineAction::OpenFile) = Self::handle_gesture_static(
                             &self.app_state,
@@ -1540,61 +1526,43 @@ impl AndroidRustTrackerApp {
                 None
             }
             // Vertical swipe in landscape: cycle active visualizer variant when supported,
-            // otherwise rotate full screen HUD overlays
+            // otherwise toggle Fullscreen Video / HUD visibility.
             TouchGesture::LandscapeSwipeUp => {
                 if !state.cycle_visualizer_variant(true) {
-                    state.mobile_hud_tab = state.mobile_hud_tab.next(has_video);
-                    state.show_hud = true;
-                    state.osd_text = Some(match state.mobile_hud_tab {
-                        crate::state::MobileHudTab::Channels => "Channels".to_string(),
-                        crate::state::MobileHudTab::Heatmap => {
-                            if state.lyrics.is_some() {
-                                "Lyrics".to_string()
-                            } else {
-                                "Heatmap".to_string()
-                            }
-                        }
-                        crate::state::MobileHudTab::Info => "Track Info".to_string(),
-                        crate::state::MobileHudTab::Video => "Video Stream".to_string(),
-                    });
+                    if has_video && state.video_mode != 3 {
+                        state.video_mode = 3;
+                        state.osd_text = Some("Fullscreen Video".to_string());
+                    } else {
+                        state.show_hud = !state.show_hud;
+                        state.osd_text = Some(if state.show_hud {
+                            "HUD: Visible".to_string()
+                        } else {
+                            "HUD: Hidden".to_string()
+                        });
+                    }
                     state.osd_timer = 1.5;
                 }
                 None
             }
             TouchGesture::LandscapeSwipeDown => {
                 if !state.cycle_visualizer_variant(false) {
-                    state.mobile_hud_tab = state.mobile_hud_tab.prev(has_video);
-                    state.show_hud = true;
-                    state.osd_text = Some(match state.mobile_hud_tab {
-                        crate::state::MobileHudTab::Channels => "Channels".to_string(),
-                        crate::state::MobileHudTab::Heatmap => {
-                            if state.lyrics.is_some() {
-                                "Lyrics".to_string()
-                            } else {
-                                "Heatmap".to_string()
-                            }
-                        }
-                        crate::state::MobileHudTab::Info => "Track Info".to_string(),
-                        crate::state::MobileHudTab::Video => "Video Stream".to_string(),
-                    });
+                    if state.video_mode == 3 {
+                        state.video_mode = 0;
+                        state.show_hud = true;
+                        state.osd_text = Some("HUD: Visible".to_string());
+                    } else {
+                        state.show_hud = !state.show_hud;
+                        state.osd_text = Some(if state.show_hud {
+                            "HUD: Visible".to_string()
+                        } else {
+                            "HUD: Hidden".to_string()
+                        });
+                    }
                     state.osd_timer = 1.5;
                 }
                 None
             }
-            TouchGesture::SingleTap { x, y } => {
-                let is_portrait = window_width < window_height;
-
-                // Check if top right [📂 OPEN FILE] button was tapped in Track Info pane
-                let in_info_hdr = if is_portrait {
-                    state.mobile_hud_tab == crate::state::MobileHudTab::Info
-                        && x > window_width * 0.76
-                } else {
-                    state.show_hud && state.video_mode == 0 && x > window_width * 0.88
-                };
-                if in_info_hdr && y < (115.0 * sf) {
-                    return Some(EngineAction::OpenFile);
-                }
-
+            TouchGesture::SingleTap { x: _, y } => {
                 // If no file loaded, keep splash screen and HUD active
                 if !state.file_loaded {
                     return None;
@@ -1628,7 +1596,7 @@ impl AndroidRustTrackerApp {
                 }
                 None
             }
-            TouchGesture::TwoFingerDoubleTap | TouchGesture::TwoFingerTap => {
+            TouchGesture::TwoFingerTap => {
                 if state.audio_tracks.len() > 1 {
                     let next_track = (state.selected_audio_track + 1) % state.audio_tracks.len();
                     state.selected_audio_track = next_track;

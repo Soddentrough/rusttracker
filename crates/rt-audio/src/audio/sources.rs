@@ -192,7 +192,7 @@ impl MidiSource {
         static CACHED_SOUNDFONT: std::sync::OnceLock<CachedSoundFont> = std::sync::OnceLock::new();
         let cache = CACHED_SOUNDFONT.get_or_init(|| std::sync::Mutex::new(None));
         let sf2_arc_opt = {
-            let mut guard = cache.lock().unwrap();
+            let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
             if let Some((cached_path, sf2)) = guard.as_ref()
                 && cached_path == soundfont_path
             {
@@ -411,9 +411,13 @@ impl MidiSource {
         raw_tempo_changes.sort_by_key(|e| e.0);
         let mut tempo_map: Vec<(u32, f64, f64)> = vec![(0, 0.0, 500_000.0)];
         for (tick, us_per_beat) in raw_tempo_changes {
-            let &(prev_tick, prev_sec, prev_us) = tempo_map.last().unwrap();
+            let Some(&(prev_tick, prev_sec, prev_us)) = tempo_map.last() else {
+                continue;
+            };
             if tick == prev_tick {
-                tempo_map.last_mut().unwrap().2 = us_per_beat;
+                if let Some(last) = tempo_map.last_mut() {
+                    last.2 = us_per_beat;
+                }
             } else {
                 let delta_beats = (tick - prev_tick) as f64 / ticks_per_beat;
                 let sec = prev_sec + delta_beats * (prev_us / 1_000_000.0);
@@ -1567,23 +1571,22 @@ impl AudioSource for SymphoniaSource {
                 (None, None)
             };
 
-            if is_full_mix && let (Some(t0), Some(t1)) = (t0_info, t1_info) {
-                let v0 = if t0.3 { t0.2 } else { 0.0 };
-                let v1 = if t1.3 { t1.2 } else { 0.0 };
-                let vocal_headroom = 1.0 / ((v0 - v1).abs() + v1.abs()).max(1.0);
-
-                let t0_samples = &self
+            if is_full_mix
+                && let (Some(t0), Some(t1)) = (t0_info, t1_info)
+                && let Some(t0_samples) = self
                     .active_tracks
                     .values()
                     .find(|t| t.track_idx == 0)
-                    .unwrap()
-                    .samples;
-                let t1_samples = &self
+                    .map(|t| &t.samples)
+                && let Some(t1_samples) = self
                     .active_tracks
                     .values()
                     .find(|t| t.track_idx == 1)
-                    .unwrap()
-                    .samples;
+                    .map(|t| &t.samples)
+            {
+                let v0 = if t0.3 { t0.2 } else { 0.0 };
+                let v1 = if t1.3 { t1.2 } else { 0.0 };
+                let vocal_headroom = 1.0 / ((v0 - v1).abs() + v1.abs()).max(1.0);
 
                 for f in 0..frames_to_copy {
                     let out_base = (frames_written + f) * hardware_channels;
@@ -3216,23 +3219,22 @@ impl AudioSource for FfmpegSource {
                 (None, None)
             };
 
-            if is_full_mix && let (Some(t0), Some(t1)) = (t0_info, t1_info) {
-                let v0 = if t0.3 { t0.2 } else { 0.0 };
-                let v1 = if t1.3 { t1.2 } else { 0.0 };
-                let vocal_headroom = 1.0 / ((v0 - v1).abs() + v1.abs()).max(1.0);
-
-                let t0_samples = &self
+            if is_full_mix
+                && let (Some(t0), Some(t1)) = (t0_info, t1_info)
+                && let Some(t0_samples) = self
                     .active_tracks
                     .values()
                     .find(|t| t.track_idx == 0)
-                    .unwrap()
-                    .sample_buf;
-                let t1_samples = &self
+                    .map(|t| &t.sample_buf)
+                && let Some(t1_samples) = self
                     .active_tracks
                     .values()
                     .find(|t| t.track_idx == 1)
-                    .unwrap()
-                    .sample_buf;
+                    .map(|t| &t.sample_buf)
+            {
+                let v0 = if t0.3 { t0.2 } else { 0.0 };
+                let v1 = if t1.3 { t1.2 } else { 0.0 };
+                let vocal_headroom = 1.0 / ((v0 - v1).abs() + v1.abs()).max(1.0);
 
                 for f in 0..frames_to_copy {
                     let out_base = (frames_written + f) * hardware_channels;
@@ -4851,7 +4853,10 @@ pub fn load_audio_source(file_path: &str) -> Result<Box<dyn AudioSource>> {
             struct SyncStreamReader<R>(std::sync::Mutex<R>);
             impl<R: std::io::Read> std::io::Read for SyncStreamReader<R> {
                 fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-                    self.0.get_mut().unwrap().read(buf)
+                    self.0
+                        .get_mut()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .read(buf)
                 }
             }
 

@@ -3,8 +3,9 @@ use std::path::{Path, PathBuf};
 /// All supported media file extensions in RustTracker (lowercase, without leading dot)
 pub const SUPPORTED_EXTENSIONS: &[&str] = &[
     // Tracker modules
-    "mod", "xm", "s3m", "it", "stm", "669", "mtm", "med", "okt", "psm", "mptm",
-    // Audio files
+    "mod", "xm", "s3m", "it", "stm", "669", "mtm", "med", "okt", "psm", "mptm", "far", "ult", "amf",
+    "dsm", "umx", "mo3", "ptm", "mdl", "ams", "dbm", "digi", "dmf", "dtm", "gdm", "imf", "j2b",
+    "m15", "nst", "plm", "sfx", "stk", "wow", // Audio files
     "flac", "wav", "mp3", "ogg", "opus", "aac", "m4a", "mka", "mid", "midi", "aif", "aiff", "wma",
     "ac3", "eac3", "dts", "dtshd", "thd", "truehd", "mlp", "iamf", // Video containers
     "mp4", "m4v", "mkv", "webm", "avi", "mov", "ts", "m2ts", "mts", "flv", "wmv", "mpg", "mpeg",
@@ -14,8 +15,9 @@ pub const SUPPORTED_EXTENSIONS: &[&str] = &[
 /// Extensions selectable in file open dialogs (includes media files and playlists)
 pub const FILE_DIALOG_EXTENSIONS: &[&str] = &[
     // Tracker modules
-    "mod", "xm", "s3m", "it", "stm", "669", "mtm", "med", "okt", "psm", "mptm",
-    // Audio files
+    "mod", "xm", "s3m", "it", "stm", "669", "mtm", "med", "okt", "psm", "mptm", "far", "ult", "amf",
+    "dsm", "umx", "mo3", "ptm", "mdl", "ams", "dbm", "digi", "dmf", "dtm", "gdm", "imf", "j2b",
+    "m15", "nst", "plm", "sfx", "stk", "wow", // Audio files
     "flac", "wav", "mp3", "ogg", "opus", "aac", "m4a", "mka", "mid", "midi", "aif", "aiff", "wma",
     "ac3", "eac3", "dts", "dtshd", "thd", "truehd", "mlp", "iamf",
     // Video containers & disc images

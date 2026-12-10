@@ -18,7 +18,7 @@ pub use topology::*;
 pub use upmixer::*;
 pub use video_decode::*;
 
-pub(in crate::audio) use dsp::{dsp_recycle_channel, spawn_dsp_thread_with_recycle};
+pub(in crate::audio) use dsp::spawn_dsp_thread_with_recycle;
 pub(in crate::audio) use playback::{
     decode_single_audio_chunk, process_decoder_state_requests, push_chunk_lookahead_slices,
 };

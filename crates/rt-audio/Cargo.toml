@@ -4,9 +4,13 @@ version = "0.10.0"
 edition = "2024"
 license = "GPL-3.0-or-later"
 
+[features]
+default = ["mpegh"]
+mpegh = ["rt-decode/mpegh"]
+
 [dependencies]
 rt-core = { path = "../rt-core" }
-rt-decode = { path = "../rt-decode" }
+rt-decode = { path = "../rt-decode", default-features = false }
 anyhow = "1.0.102"
 cpal = "0.18.2"
 crossbeam-channel = "0.5.15"

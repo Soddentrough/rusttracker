@@ -19,7 +19,7 @@ Combined with SteamOS's **PipeWire** audio graph, this enables the Steam Deck ru
 #### Mode B: Steam Deck as a USB Sound Card + Dedicated Visualizer Display (`Host PC Audio ➔ USB-C ➔ RustTracker on Deck`)
 * **Workflow:** Connect the Steam Deck to a desktop PC or laptop via USB-C and use the Deck as an external 1280×800 hardware-accelerated music visualizer and/or DAC.
 * **Audio Routing:** The host PC sees **`Steam Deck USB Audio`** as a USB Speaker/DAC. Audio played on the host PC streams over USB-C into the Steam Deck's `UAC2_Gadget` capture source (and optionally loops through PipeWire to the Steam Deck's internal speakers or 3.5mm headphone jack).
-* **RustTracker Behavior:** Running RustTracker in Live Input (`--mic`) mode captures the incoming `UAC2_Gadget` PCM stream for real-time 19-shader GPU visualization.
+* **RustTracker Behavior:** Running RustTracker in Live Input (`--mic`) mode captures the incoming `UAC2_Gadget` PCM stream for real-time 20-visualizer GPU shader rendering.
 
 ---
 
@@ -89,8 +89,8 @@ echo "Bound UAC2 USB Audio Gadget to $UDC_DEV"
 
 1. **Automated CLI / Systemd Helper (`--setup-usb-audio`):**
    * Add a CLI helper and optional `systemd` unit that detects `/sys/class/udc/*` and configures/tears down the `rusttracker_uac2` gadget cleanly.
-2. **In-App / Gamepad Live Input (`--mic`) Toggle:**
-   * Add a **"Live Audio Input"** button directly on the Splash Screen and HUD (accessible via controller / Steam Deck buttons) so users can toggle live USB/Bluetooth/microphone visualization without needing `--mic` launch options.
+2. **In-App / Gamepad Live Input (`--mic`) Toggle & One-Click UAC2 Shortcut:**
+   * Basic in-app local input device selection is now available via `OPEN STREAM/DEVICE` (`STREAM/DEV` button in GUI, `D` in TUI, and Android `RECORD_AUDIO` permission flow). A dedicated one-click **"Live USB Audio"** toggle with automatic `UAC2_Gadget` routing remains future work.
 3. **Automatic PipeWire Source/Sink Selection & Loopback:**
    * Automatically detect the `UAC2_Gadget` ALSA/PipeWire node when present and offer an in-app toggle to either:
      * **Transmit Mode (`Deck ➔ USB`):** Route RustTracker's audio output directly to `UAC2_Gadget` playback.

@@ -1192,6 +1192,31 @@ fn test_macos_bundle_and_entitlements_config() {
 }
 
 #[test]
+fn test_extension_parity_across_windows_and_android_manifests() {
+    let installer_iss =
+        std::fs::read_to_string(workspace_path("installer.iss")).expect("installer.iss must exist");
+    let android_manifest =
+        std::fs::read_to_string(workspace_path("android/app/src/main/AndroidManifest.xml"))
+            .expect("AndroidManifest.xml must exist");
+
+    for ext in crate::playlist::FILE_DIALOG_EXTENSIONS {
+        let iss_supported_type = format!(
+            r#"Subkey: "Software\Classes\Applications\rusttracker.exe\SupportedTypes"; ValueType: string; ValueName: ".{ext}""#
+        );
+        assert!(
+            installer_iss.contains(&iss_supported_type),
+            "installer.iss SupportedTypes is missing extension: .{ext}"
+        );
+
+        let android_pattern = format!(r#"android:pathPattern=".*\\.{ext}""#);
+        assert!(
+            android_manifest.contains(&android_pattern),
+            "AndroidManifest.xml is missing pathPattern for extension: .{ext}"
+        );
+    }
+}
+
+#[test]
 fn test_app_default_grey_background_invariants() {
     // 1. Verify the canonical application default grey clear color constant
     assert_eq!(
@@ -3319,7 +3344,10 @@ fn test_flip_disc_registration_sim_and_shaders() {
     assert_eq!(visited, crate::state::FlipDiscMode::ALL);
     assert_eq!(mode, crate::state::FlipDiscMode::Ripples);
     assert_eq!(crate::state::FlipDiscMode::Flocking.label(), "Flocking");
-    assert_eq!(crate::state::FlipDiscMode::SonarSweep.label(), "Sonar Sweep");
+    assert_eq!(
+        crate::state::FlipDiscMode::SonarSweep.label(),
+        "Sonar Sweep"
+    );
     assert_eq!(
         crate::state::FlipDiscMode::MechanicalGravity.label(),
         "Mechanical Gravity"
@@ -3483,7 +3511,10 @@ fn test_flip_disc_registration_sim_and_shaders() {
         crate::state::FlipDiscMode::Flocking,
     );
     assert_eq!(s_flock, 1);
-    assert_eq!(p_flock.mode_info[3], 1.0, "Mode switch must raise reset_flag");
+    assert_eq!(
+        p_flock.mode_info[3], 1.0,
+        "Mode switch must raise reset_flag"
+    );
     assert!(p_flock.agents.iter().all(|a| a[3] > 0.4));
     let (p_flock_quiet, _) = sim.step(
         &silent_spec,
@@ -3732,7 +3763,10 @@ fn test_synthwave_racer_cameras_and_mesh() {
         min_road_z <= -175.0 && max_road_z >= 375.0,
         "Highway must extend behind and ahead ({min_road_z}..{max_road_z})"
     );
-    assert!(headlight_verts >= 24, "Missing front twin headlight geometry");
+    assert!(
+        headlight_verts >= 24,
+        "Missing front twin headlight geometry"
+    );
     assert!(car_non_wheel_verts > 100);
     assert!(
         min_tire_y.abs() < 0.025,
@@ -3764,4 +3798,59 @@ fn test_synthwave_racer_cameras_and_mesh() {
             .validate(&module)
             .unwrap_or_else(|e| panic!("{name} validation error: {e:?}"));
     }
+}
+
+#[test]
+fn test_retro_fire_framerate_independence() {
+    use super::VulkanEngine;
+
+    for (hz, frame_count) in [(60usize, 60usize), (144, 144), (240, 240)] {
+        let mut accum = 0.0f32;
+        let dt = 1.0f32 / hz as f32;
+        let mut total_steps = 0u32;
+        for _ in 0..frame_count {
+            total_steps += VulkanEngine::advance_retro_fire_steps(&mut accum, dt);
+        }
+        assert!(
+            (59..=60).contains(&total_steps),
+            "Retro fire at {hz} Hz stepped {total_steps} times in 1s (expected 59..=60)"
+        );
+    }
+}
+
+#[test]
+fn test_url_dialog_escape_emits_close_action() {
+    use super::ui_overlay::render_url_dialog;
+
+    let ctx = egui::Context::default();
+    let mut state = AppState::new("Test".to_string());
+    state.is_url_dialog_open = true;
+    state.focus_url_input = true;
+
+    let raw_input = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::pos2(0.0, 0.0),
+            egui::vec2(1280.0, 720.0),
+        )),
+        events: vec![egui::Event::Key {
+            key: egui::Key::Escape,
+            physical_key: Some(egui::Key::Escape),
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }],
+        ..Default::default()
+    };
+    let mut actions = Vec::new();
+    let mut out = ctx.run_ui(raw_input, |ui| {
+        render_url_dialog(ui, &state, &mut actions);
+    });
+    out.textures_delta.clear();
+    assert!(
+        actions
+            .iter()
+            .any(|a| matches!(a, EngineAction::CloseUrlDialog)),
+        "Pressing Escape in Open Stream / Device modal must emit CloseUrlDialog (got {} actions)",
+        actions.len()
+    );
 }

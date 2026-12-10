@@ -1339,10 +1339,19 @@ fn test_gamepad_l2_r2_scrub_no_hud_collision_and_l3_r3_bindings() {
         0.0,
         1.0 / 60.0
     ));
-    assert!(!super::apply_gamepad_playback_button(
-        &mut state,
-        gilrs::Button::DPadRight
-    ));
+    for blocked_btn in [
+        gilrs::Button::DPadRight,
+        gilrs::Button::LeftTrigger,
+        gilrs::Button::RightTrigger,
+        gilrs::Button::North,
+        gilrs::Button::LeftThumb,
+        gilrs::Button::RightThumb,
+    ] {
+        assert!(
+            !super::apply_gamepad_playback_button(&mut state, blocked_btn),
+            "{blocked_btn:?} must be ignored while Visualizer Picker modal is open"
+        );
+    }
     state.show_vis_picker = false;
 
     let mut unloaded = AppState::new(String::new());
@@ -1835,7 +1844,11 @@ fn test_visualizer_variant_cycling_touch_and_controller_stick() {
     // 4. Binary toggle visualizers (IDs 20, 27, 31)
     for (vis_id, expected_a, expected_b) in [
         (20u32, "Camera: Top-down", "Camera: Perspective"),
-        (27u32, "Ferrofluid: Studio Pool", "Ferrofluid: Magnetic Core"),
+        (
+            27u32,
+            "Ferrofluid: Studio Pool",
+            "Ferrofluid: Magnetic Core",
+        ),
         (31u32, "💨 Smoke Volume: OFF", "💨 Smoke Volume: ON"),
     ] {
         state.visualizer_mode = vis_id;
@@ -1851,36 +1864,52 @@ fn test_visualizer_variant_cycling_touch_and_controller_stick() {
     let mut armed = true;
 
     // Below threshold: does not fire
-    assert!(!apply_gamepad_stick_variant_cycle(&mut state, 0.45, 0.0, &mut armed));
+    assert!(!apply_gamepad_stick_variant_cycle(
+        &mut state, 0.45, 0.0, &mut armed
+    ));
     assert_eq!(state.racer_camera, SynthwaveRacerCamera::Chase);
 
     // Flick Right: advances once and disarms
-    assert!(apply_gamepad_stick_variant_cycle(&mut state, 0.85, 0.05, &mut armed));
+    assert!(apply_gamepad_stick_variant_cycle(
+        &mut state, 0.85, 0.05, &mut armed
+    ));
     assert_eq!(state.racer_camera, SynthwaveRacerCamera::HeroFront);
     assert!(!armed);
 
     // Holding Right does not repeat
-    assert!(!apply_gamepad_stick_variant_cycle(&mut state, 0.90, 0.0, &mut armed));
+    assert!(!apply_gamepad_stick_variant_cycle(
+        &mut state, 0.90, 0.0, &mut armed
+    ));
     assert_eq!(state.racer_camera, SynthwaveRacerCamera::HeroFront);
 
     // Releasing near center re-arms
-    assert!(!apply_gamepad_stick_variant_cycle(&mut state, 0.12, 0.0, &mut armed));
+    assert!(!apply_gamepad_stick_variant_cycle(
+        &mut state, 0.12, 0.0, &mut armed
+    ));
     assert!(armed);
 
     // Y-dominant diagonal deflection is ignored so panel split resize remains clean
-    assert!(!apply_gamepad_stick_variant_cycle(&mut state, 0.70, 0.80, &mut armed));
+    assert!(!apply_gamepad_stick_variant_cycle(
+        &mut state, 0.70, 0.80, &mut armed
+    ));
     assert!(armed);
     assert_eq!(state.racer_camera, SynthwaveRacerCamera::HeroFront);
 
     // Flick Left goes backward
-    assert!(apply_gamepad_stick_variant_cycle(&mut state, -0.85, 0.0, &mut armed));
+    assert!(apply_gamepad_stick_variant_cycle(
+        &mut state, -0.85, 0.0, &mut armed
+    ));
     assert_eq!(state.racer_camera, SynthwaveRacerCamera::Chase);
     assert!(!armed);
 
     // Returning to center + opening modal suppresses stick cycling
-    assert!(!apply_gamepad_stick_variant_cycle(&mut state, 0.0, 0.0, &mut armed));
+    assert!(!apply_gamepad_stick_variant_cycle(
+        &mut state, 0.0, 0.0, &mut armed
+    ));
     state.show_vis_picker = true;
-    assert!(!apply_gamepad_stick_variant_cycle(&mut state, 0.95, 0.0, &mut armed));
+    assert!(!apply_gamepad_stick_variant_cycle(
+        &mut state, 0.95, 0.0, &mut armed
+    ));
     assert_eq!(state.racer_camera, SynthwaveRacerCamera::Chase);
 
     // 6. Touch vertical swipe up/down on visualizer pane (and fullscreen portrait split_y = 0.0)
@@ -1938,12 +1967,18 @@ fn test_visualizer_variant_cycling_touch_and_controller_stick() {
         )
     };
 
-    assert_eq!(swipe_up(&mut touch, 1200.0), Some(TouchGesture::BottomPaneSwipeUp));
+    assert_eq!(
+        swipe_up(&mut touch, 1200.0),
+        Some(TouchGesture::BottomPaneSwipeUp)
+    );
     assert!(state.cycle_visualizer_variant(true));
     assert_eq!(state.racer_camera, SynthwaveRacerCamera::HeroFront);
 
     // With HUD hidden (split_y = 0.0), upper-screen portrait swipe down also targets BottomPaneSwipeDown
-    assert_eq!(swipe_down(&mut touch, 0.0), Some(TouchGesture::BottomPaneSwipeDown));
+    assert_eq!(
+        swipe_down(&mut touch, 0.0),
+        Some(TouchGesture::BottomPaneSwipeDown)
+    );
     assert!(state.cycle_visualizer_variant(false));
     assert_eq!(state.racer_camera, SynthwaveRacerCamera::Chase);
 }

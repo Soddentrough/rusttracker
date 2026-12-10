@@ -21,6 +21,8 @@ jobs:
         run: brew install ffmpeg@7 libopenmpt dylibbundler create-dmg && brew link --overwrite --force ffmpeg@7
         
       - name: Build and verify executable
+        # NOTE: Homebrew `ffmpeg@7` is GPL-configured; pass `--no-default-features` to cargo build
+        # if redistributing standalone bundles without linking `libmpeghe` alongside GPL FFmpeg.
         env:
           MACOSX_DEPLOYMENT_TARGET: "11.0"
           LIBRARY_PATH: /opt/homebrew/opt/ffmpeg@7/lib:/opt/homebrew/lib
@@ -134,6 +136,28 @@ jobs:
                           <string>med</string>
                           <string>okt</string>
                           <string>psm</string>
+                          <string>far</string>
+                          <string>ult</string>
+                          <string>amf</string>
+                          <string>dsm</string>
+                          <string>umx</string>
+                          <string>mo3</string>
+                          <string>ptm</string>
+                          <string>mdl</string>
+                          <string>ams</string>
+                          <string>dbm</string>
+                          <string>digi</string>
+                          <string>dmf</string>
+                          <string>dtm</string>
+                          <string>gdm</string>
+                          <string>imf</string>
+                          <string>j2b</string>
+                          <string>m15</string>
+                          <string>nst</string>
+                          <string>plm</string>
+                          <string>sfx</string>
+                          <string>stk</string>
+                          <string>wow</string>
                       </array>
                   </dict>
                   <dict>

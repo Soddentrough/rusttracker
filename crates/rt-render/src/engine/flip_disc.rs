@@ -206,7 +206,10 @@ impl FlipDiscSimState {
         for i in 0..FLIP_DISC_AGENT_COUNT {
             let ang = (i as f32 / FLIP_DISC_AGENT_COUNT as f32) * TAU;
             let ring_mod = if i % 2 == 0 { 0.72 } else { 1.05 };
-            self.boids_pos[i] = [cx + ang.cos() * rx * ring_mod, cy + ang.sin() * ry * ring_mod];
+            self.boids_pos[i] = [
+                cx + ang.cos() * rx * ring_mod,
+                cy + ang.sin() * ry * ring_mod,
+            ];
             let speed = 8.0 + (i % 5) as f32 * 0.8;
             self.boids_vel[i] = [-ang.sin() * speed, ang.cos() * speed];
         }
@@ -242,7 +245,11 @@ impl FlipDiscSimState {
         let target_speed = 6.5 + mids * 14.0 + overall * 7.5;
         let bound_x = vis_w * 0.46;
         let bound_y = vis_h * 0.44;
-        let coh_weight = if self.flock_scatter > 0.0 { -1.15 } else { 0.75 };
+        let coh_weight = if self.flock_scatter > 0.0 {
+            -1.15
+        } else {
+            0.75
+        };
 
         let old_pos = self.boids_pos;
         let old_vel = self.boids_vel;
@@ -342,7 +349,16 @@ impl FlipDiscSimState {
         }
     }
 
-    fn spawn_rain_drop(&mut self, cx: f32, cy: f32, vis_w: f32, vis_h: f32, treble: f32, mids: f32, overall: f32) {
+    fn spawn_rain_drop(
+        &mut self,
+        center: [f32; 2],
+        vis_size: [f32; 2],
+        treble: f32,
+        mids: f32,
+        overall: f32,
+    ) {
+        let [cx, cy] = center;
+        let [vis_w, vis_h] = vis_size;
         let Some(slot) = self.rain_active.iter().position(|&a| !a) else {
             return;
         };
@@ -450,9 +466,11 @@ impl FlipDiscSimState {
             )
         };
 
-        let bass_kick = overall >= 0.015 && bass > (self.bass_env * 1.18 + 0.06) && self.bass_cd <= 0.0;
+        let bass_kick =
+            overall >= 0.015 && bass > (self.bass_env * 1.18 + 0.06) && self.bass_cd <= 0.0;
         let mid_hit = overall >= 0.015 && mids > (self.mid_env * 1.15 + 0.05) && self.mid_cd <= 0.0;
-        let treble_hit = overall >= 0.015 && treble > (self.treble_env * 1.16 + 0.045) && self.treble_cd <= 0.0;
+        let treble_hit =
+            overall >= 0.015 && treble > (self.treble_env * 1.16 + 0.045) && self.treble_cd <= 0.0;
 
         self.wave_accum += dt;
         let mut substeps = 0u32;
@@ -477,10 +495,8 @@ impl FlipDiscSimState {
                     if bass_kick {
                         self.emit_seq = self.emit_seq.wrapping_add(1);
                         let (fx, fy) = r2_offset(self.emit_seq);
-                        let (gx, gy) = clamp_grid(
-                            (fx * 0.24 + stereo_bias * 0.14) * vis_w,
-                            fy * 0.20 * vis_h,
-                        );
+                        let (gx, gy) =
+                            clamp_grid((fx * 0.24 + stereo_bias * 0.14) * vis_w, fy * 0.20 * vis_h);
                         let radius = (2.6 + bass * 0.5).clamp(2.6, 3.3) * 1.15;
                         let strength = (1.65 + bass * 0.65).clamp(1.65, 2.55);
                         if strength > self.pending_impulses[0][3] {
@@ -492,10 +508,8 @@ impl FlipDiscSimState {
                     if mid_hit {
                         self.emit_seq = self.emit_seq.wrapping_add(1);
                         let (fx, fy) = r2_offset(self.emit_seq);
-                        let (gx, gy) = clamp_grid(
-                            (fx * 0.28 + stereo_bias * 0.34) * vis_w,
-                            fy * 0.32 * vis_h,
-                        );
+                        let (gx, gy) =
+                            clamp_grid((fx * 0.28 + stereo_bias * 0.34) * vis_w, fy * 0.32 * vis_h);
                         let radius = (1.8 + mids * 0.35).clamp(1.8, 2.3) * 1.15;
                         let strength = (1.15 + mids * 0.55).clamp(1.15, 1.85);
                         if strength > self.pending_impulses[1][3] {
@@ -507,10 +521,8 @@ impl FlipDiscSimState {
                     if treble_hit {
                         self.emit_seq = self.emit_seq.wrapping_add(1);
                         let (fx, fy) = r2_offset(self.emit_seq);
-                        let (gx, gy) = clamp_grid(
-                            (fx * 0.42 + stereo_bias * 0.18) * vis_w,
-                            fy * 0.40 * vis_h,
-                        );
+                        let (gx, gy) =
+                            clamp_grid((fx * 0.42 + stereo_bias * 0.18) * vis_w, fy * 0.40 * vis_h);
                         let radius = (1.15 + treble * 0.25).clamp(1.15, 1.50) * 1.15;
                         let strength = (0.85 + treble * 0.40).clamp(0.85, 1.35);
                         if strength > self.pending_impulses[2][3] {
@@ -522,10 +534,8 @@ impl FlipDiscSimState {
                     if !any_pending && overall > 0.07 && self.ambient_cd <= 0.0 {
                         self.emit_seq = self.emit_seq.wrapping_add(1);
                         let (fx, fy) = r2_offset(self.emit_seq);
-                        let (gx, gy) = clamp_grid(
-                            (fx * 0.34 + stereo_bias * 0.16) * vis_w,
-                            fy * 0.32 * vis_h,
-                        );
+                        let (gx, gy) =
+                            clamp_grid((fx * 0.34 + stereo_bias * 0.16) * vis_w, fy * 0.32 * vis_h);
                         let strength = (0.75 + overall * 1.1).clamp(0.75, 1.85);
                         self.pending_impulses[3] = [gx, gy, 2.2 * 1.15, strength];
                         self.ambient_cd = 0.42;
@@ -575,7 +585,11 @@ impl FlipDiscSimState {
                         boid_energy,
                     ];
                 }
-                gpu_substeps = if substeps > 0 || reset_flag > 0.5 { 1 } else { 0 };
+                gpu_substeps = if substeps > 0 || reset_flag > 0.5 {
+                    1
+                } else {
+                    0
+                };
             }
             FlipDiscMode::SonarSweep => {
                 let raw_bands = compute_log_bands(spectrum);
@@ -603,7 +617,11 @@ impl FlipDiscSimState {
                 out_impulses[0] = [prev_angle, self.sonar_angle, swept_delta, outer_radius];
                 out_impulses[1] = [cx, cy, stereo_bias, self.sonar_bass_pulse];
                 out_bands = pack_64_to_vec4(&self.sonar_bands);
-                gpu_substeps = if substeps > 0 || reset_flag > 0.5 { 1 } else { 0 };
+                gpu_substeps = if substeps > 0 || reset_flag > 0.5 {
+                    1
+                } else {
+                    0
+                };
             }
             FlipDiscMode::MechanicalGravity => {
                 let raw_bands = compute_log_bands(spectrum);
@@ -615,7 +633,11 @@ impl FlipDiscSimState {
                     } else {
                         (raw_bands[i] * 0.90).clamp(0.0, 0.90)
                     };
-                    let k = if target > self.grav_bars[i] { atk_k } else { rel_k };
+                    let k = if target > self.grav_bars[i] {
+                        atk_k
+                    } else {
+                        rel_k
+                    };
                     self.grav_bars[i] += (target - self.grav_bars[i]) * k;
 
                     if overall < 0.015 {
@@ -629,41 +651,49 @@ impl FlipDiscSimState {
                         self.grav_peak_hold[i] = (self.grav_peak_hold[i] - dt).max(0.0);
                     } else {
                         self.grav_peak_vel[i] += 2.4 * dt;
-                        self.grav_peaks[i] =
-                            (self.grav_peaks[i] - self.grav_peak_vel[i] * dt).max(self.grav_bars[i]);
+                        self.grav_peaks[i] = (self.grav_peaks[i] - self.grav_peak_vel[i] * dt)
+                            .max(self.grav_bars[i]);
                     }
                 }
                 out_bands = pack_64_to_vec4(&self.grav_bars);
                 out_peaks = pack_64_to_vec4(&self.grav_peaks);
-                gpu_substeps = if substeps > 0 || reset_flag > 0.5 { 1 } else { 0 };
+                gpu_substeps = if substeps > 0 || reset_flag > 0.5 {
+                    1
+                } else {
+                    0
+                };
             }
             FlipDiscMode::KineticRain => {
                 let y_floor = cy - vis_h * 0.43;
                 if treble_hit {
                     self.treble_cd = 0.08;
-                    self.spawn_rain_drop(cx, cy, vis_w, vis_h, treble, mids, overall);
+                    self.spawn_rain_drop([cx, cy], [vis_w, vis_h], treble, mids, overall);
                     if treble > 0.55 {
-                        self.spawn_rain_drop(cx, cy, vis_w, vis_h, treble, mids, overall);
+                        self.spawn_rain_drop([cx, cy], [vis_w, vis_h], treble, mids, overall);
                     }
                 }
                 if mid_hit {
                     self.mid_cd = 0.14;
-                    self.spawn_rain_drop(cx, cy, vis_w, vis_h, treble, mids, overall);
+                    self.spawn_rain_drop([cx, cy], [vis_w, vis_h], treble, mids, overall);
                 }
                 if bass_kick {
                     self.bass_cd = 0.22;
                     self.rain_bass_swell = (0.75 + bass * 0.65).clamp(0.75, 1.45);
                     self.emit_seq = self.emit_seq.wrapping_add(1);
                     let (fx, _) = r2_offset(self.emit_seq);
-                    self.push_rain_splash(cx + fx * vis_w * 0.28, y_floor, (1.1 + bass * 0.45).clamp(1.1, 1.6));
+                    self.push_rain_splash(
+                        cx + fx * vis_w * 0.28,
+                        y_floor,
+                        (1.1 + bass * 0.45).clamp(1.1, 1.6),
+                    );
                 }
                 if overall >= 0.015 && self.rain_spawn_cd <= 0.0 {
                     let active_count = self.rain_active.iter().filter(|&&a| a).count();
                     let target_drops = (6.0 + overall * 14.0).round() as usize;
                     if active_count < target_drops {
-                        self.spawn_rain_drop(cx, cy, vis_w, vis_h, treble, mids, overall);
+                        self.spawn_rain_drop([cx, cy], [vis_w, vis_h], treble, mids, overall);
                         if active_count == 0 {
-                            self.spawn_rain_drop(cx, cy, vis_w, vis_h, treble, mids, overall);
+                            self.spawn_rain_drop([cx, cy], [vis_w, vis_h], treble, mids, overall);
                         }
                     }
                     self.rain_spawn_cd = (0.14 - overall * 0.08).clamp(0.04, 0.14);
@@ -709,7 +739,11 @@ impl FlipDiscSimState {
                 out_impulses = self.rain_splashes;
                 out_bands[0][0] = self.rain_bass_swell;
                 out_bands[0][1] = y_floor;
-                gpu_substeps = if substeps > 0 || reset_flag > 0.5 { 1 } else { 0 };
+                gpu_substeps = if substeps > 0 || reset_flag > 0.5 {
+                    1
+                } else {
+                    0
+                };
             }
         }
 

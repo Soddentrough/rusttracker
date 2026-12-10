@@ -310,6 +310,9 @@ pub(crate) fn apply_gamepad_trigger_scrub(state: &mut AppState, lt: f32, rt: f32
 pub(crate) fn apply_gamepad_playback_button(state: &mut AppState, button: gilrs::Button) -> bool {
     match button {
         gilrs::Button::LeftTrigger => {
+            if state.show_vis_picker {
+                return false;
+            }
             // L1 Bumper: Previous Track (or -60s seek)
             if !state.playlist.is_empty() && state.playlist.len() > 1 && state.playlist_index > 0 {
                 state.playlist_index -= 1;
@@ -331,6 +334,9 @@ pub(crate) fn apply_gamepad_playback_button(state: &mut AppState, button: gilrs:
             }
         }
         gilrs::Button::RightTrigger => {
+            if state.show_vis_picker {
+                return false;
+            }
             // R1 Bumper: Next Track (or +60s seek)
             if !state.playlist.is_empty()
                 && state.playlist.len() > 1
@@ -355,6 +361,9 @@ pub(crate) fn apply_gamepad_playback_button(state: &mut AppState, button: gilrs:
             }
         }
         gilrs::Button::LeftThumb => {
+            if state.show_vis_picker {
+                return false;
+            }
             // L3 thumbstick click -> Toggle HUD Visibility (no collision with L2/R2 analog scrubbing)
             state.show_hud = !state.show_hud;
             state.video_mode = 0;
@@ -366,11 +375,17 @@ pub(crate) fn apply_gamepad_playback_button(state: &mut AppState, button: gilrs:
             true
         }
         gilrs::Button::RightThumb => {
+            if state.show_vis_picker {
+                return false;
+            }
             // R3 thumbstick click -> Toggle Auto Surround & Height Upmix
             state.toggle_surround_upmix();
             true
         }
         gilrs::Button::North => {
+            if state.show_vis_picker {
+                return false;
+            }
             // 'Y' or Triangle -> Open File
             state.open_file_request = true;
             true
@@ -411,8 +426,6 @@ pub(crate) fn apply_gamepad_playback_button(state: &mut AppState, button: gilrs:
             // 'B' or Circle -> Close topmost open modal or Toggle Stats
             if state.show_vis_picker {
                 state.show_vis_picker = false;
-            } else if state.is_url_dialog_open {
-                state.is_url_dialog_open = false;
             } else if state.show_help {
                 state.show_help = false;
             } else if state.show_surround_eq {
@@ -1006,18 +1019,8 @@ pub(crate) async fn run_gui(
     ipc_rx: crossbeam_channel::Receiver<Vec<String>>,
 ) -> Result<(), Box<dyn Error>> {
     auto_provision_steam_artwork();
-    let is_steam_deck = std::fs::read_to_string("/sys/class/dmi/id/sys_vendor")
-        .map(|s| s.trim().to_lowercase().contains("valve"))
-        .unwrap_or(false)
-        || std::env::var("SteamDeck").is_ok()
-        || std::env::var("SteamOS").is_ok();
-    let is_gamescope = std::env::var("XDG_CURRENT_DESKTOP")
-        .unwrap_or_default()
-        .eq_ignore_ascii_case("gamescope")
-        || std::env::var("XDG_SESSION_DESKTOP")
-            .unwrap_or_default()
-            .eq_ignore_ascii_case("gamescope");
-    let is_game_mode = is_gamescope || std::env::var("STEAM_DECK").is_ok() || is_steam_deck;
+    let is_gamescope = crate::state::is_gamescope_session();
+    let is_game_mode = crate::state::is_steam_game_mode();
 
     // Gamescope's XWayland server advertises a 1280x800 display with 100mm x 150mm physical
     // dimensions (~212 DPI), which causes winit's X11 backend to compute a 2.208x scale factor.
@@ -1525,7 +1528,10 @@ pub(crate) async fn run_gui(
                             | WinitKeyCode::Comma
                             | WinitKeyCode::Period => {
                                 let mut state = app_state.lock().unwrap();
-                                if state.file_loaded && state.duration_seconds > 0.0 {
+                                if !state.show_vis_picker
+                                    && state.file_loaded
+                                    && state.duration_seconds > 0.0
+                                {
                                     let duration = state.duration_seconds;
                                     let mut delta = 0.0;
                                     let step = if modifiers.control_key() || modifiers.super_key() {
@@ -1570,38 +1576,18 @@ pub(crate) async fn run_gui(
                                 if !kb_event.repeat {
                                     match keycode {
                                         WinitKeyCode::Escape => {
-                                            let mut close_file_dialog = false;
                                             let mut exit_app = false;
                                             {
                                                 let mut state = app_state.lock().unwrap();
                                                 if state.show_vis_picker {
                                                     state.show_vis_picker = false;
-                                                } else if state.is_url_dialog_open {
-                                                    state.is_url_dialog_open = false;
-                                                    window.set_ime_allowed(false);
                                                 } else if state.show_help {
                                                     state.show_help = false;
                                                 } else if state.show_surround_eq {
                                                     state.set_show_surround_eq(false);
-                                                } else if state.is_file_picker_open {
-                                                    state.is_file_picker_open = false;
-                                                    close_file_dialog = true;
                                                 } else {
                                                     exit_app = true;
                                                 }
-                                            }
-                                            if close_file_dialog {
-                                                file_dialog = egui_file_dialog::FileDialog::new()
-                                                    .default_size([920.0, 560.0])
-                                                    .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-                                                    .initial_directory(initial_dir.clone())
-                                                    .add_file_filter_extensions(
-                                                        "Audio/Video Files",
-                                                        crate::playlist::FILE_DIALOG_EXTENSIONS
-                                                            .to_vec(),
-                                                    )
-                                                    .show_all_files_filter(true)
-                                                    .default_file_filter("Audio/Video Files");
                                             }
                                             if exit_app {
                                                 elwt.exit();
@@ -1807,7 +1793,12 @@ pub(crate) async fn run_gui(
                                                     && !state.is_url_dialog_open
                                                     && !state.is_file_picker_open
                                                 {
-                                                    state.show_hud = !state.show_hud;
+                                                    if state.video_mode == 3 {
+                                                        state.video_mode = 0;
+                                                        state.show_hud = true;
+                                                    } else {
+                                                        state.show_hud = !state.show_hud;
+                                                    }
                                                     state.osd_text = Some(format!(
                                                         "HUD: {}",
                                                         if state.show_hud {

@@ -17,7 +17,7 @@ Implement native bitstream passthrough for macOS to support spatial surround for
 
 Implemented in [`crates/rt-render/src/engine/`](crates/rt-render/src/engine/mod.rs) and [`crates/rt-core/src/state.rs`](crates/rt-core/src/state.rs):
 *   `VisualizerDef::pipeline_type` cleanly segregates 2D fragment shaders (`PipelineType::FullscreenTriangle`, replacing legacy quad rendering) from native hardware-rasterized 3D scenes (`PipelineType::Mesh3D`).
-*   Shared `Depth32Float` depth attachment, camera/projection uniforms, instanced unit geometry (`UnitBox`, `UnitQuad`), OBJ geometry, and procedural 3D meshes power the 3D visualizer suite (`3D Oscilloscope`, `Strings`, `Retro VU Meters`, `Bioluminescent Waves`, `Neon Acoustic Studio`, `3D Glass Water Lyrics`, and `Prismatic Spectrum Canyon`).
+*   Shared `Depth32Float` depth attachment, camera/projection uniforms, instanced unit geometry (`UnitBox`, `UnitQuad`), OBJ geometry, and procedural 3D meshes power the 9-visualizer `Mesh3D` suite (`3D Oscilloscope`, `Strings`, `Synthwave Terrain`, `Synthwave 3D Racer`, `Retro VU Meters`, `Bioluminescent Waves`, `Neon Acoustic Studio`, `3D Glass Water Lyrics`, and `Prismatic Spectrum Canyon`).
 
 ## Future Target: Vaporwave Fountain Visualizer
 

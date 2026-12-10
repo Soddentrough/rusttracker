@@ -41,7 +41,7 @@ pub fn start_audio_thread(
                 | "mlp"
         );
         let (passthrough, surround_upmix_enabled, force_stereo) = {
-            let s = shared_state.lock().unwrap();
+            let s = shared_state.lock().unwrap_or_else(|e| e.into_inner());
             (
                 s.passthrough_enabled,
                 s.surround_upmix.enabled,
@@ -73,7 +73,7 @@ pub fn start_audio_thread(
         };
         if should_try_bitstream {
             {
-                let mut state = shared_state.lock().unwrap();
+                let mut state = shared_state.lock().unwrap_or_else(|e| e.into_inner());
                 state.current_seconds = 0.0;
                 state.lookahead_queue.clear();
                 state.lookahead_sample_buffer.clear();
@@ -93,7 +93,10 @@ pub fn start_audio_thread(
                     stop_token.clone(),
                 )
             {
-                let max_frequency = shared_state.lock().unwrap().max_frequency;
+                let max_frequency = shared_state
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .max_frequency;
                 let sample_rate = decoder_rate;
                 let window_size = calculate_power_of_two_window_size(sample_rate);
 
@@ -132,7 +135,7 @@ pub fn start_audio_thread(
                 let meta_duration = duration;
 
                 {
-                    let mut state = shared_state.lock().unwrap();
+                    let mut state = shared_state.lock().unwrap_or_else(|e| e.into_inner());
                     state.artist = meta_artist;
                     state.module_type = if is_lpcm {
                         "Multi-Channel LPCM".to_string()
@@ -167,7 +170,7 @@ pub fn start_audio_thread(
     }
 
     {
-        let mut state = shared_state.lock().unwrap();
+        let mut state = shared_state.lock().unwrap_or_else(|e| e.into_inner());
         state.stats.bitstream_active = false;
         state.stats.mpegh_bitstream_active = false;
         state.stats.mpegh_carrier_info.clear();
@@ -196,7 +199,7 @@ pub fn start_audio_thread(
         mpegh_bitstream,
         mpegh_user_overridden,
     ) = {
-        let s = shared_state.lock().unwrap();
+        let s = shared_state.lock().unwrap_or_else(|e| e.into_inner());
         (
             s.force_stereo_downmix,
             s.surround_upmix.enabled,
@@ -219,7 +222,7 @@ pub fn start_audio_thread(
 
     if mic {
         let selected_device_name = {
-            let state = shared_state.lock().unwrap();
+            let state = shared_state.lock().unwrap_or_else(|e| e.into_inner());
             state.selected_audio_device.clone()
         };
         let mut devices_to_try: Vec<cpal::Device> = Vec::new();
@@ -442,7 +445,7 @@ pub fn start_audio_thread(
                 match stream_res {
                     Ok((stream, stream_recycle_tx, keep_alive)) => {
                         let max_frequency = {
-                            let mut state = shared_state.lock().unwrap();
+                            let mut state = shared_state.lock().unwrap_or_else(|e| e.into_inner());
                             state.artist = actual_device_name;
                             state.module_type = "Hardware Input".to_string();
                             state.duration_seconds = 0.0;
@@ -500,7 +503,9 @@ pub fn start_audio_thread(
     let shared_state_closure = shared_state.clone();
     let cpal_stream_result = (|| -> Result<PlaybackHandle> {
         let selected_device_name = {
-            let state = shared_state_closure.lock().unwrap();
+            let state = shared_state_closure
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
             state.selected_audio_device.clone()
         };
 
@@ -851,8 +856,12 @@ pub fn start_audio_thread(
 
                     match stream_res {
                         Ok((stream, stop_token, stream_recycle_tx, keep_alive)) => {
-                            let max_frequency =
-                                { shared_state_closure.lock().unwrap().max_frequency };
+                            let max_frequency = {
+                                shared_state_closure
+                                    .lock()
+                                    .unwrap_or_else(|e| e.into_inner())
+                                    .max_frequency
+                            };
                             spawn_dsp_thread_with_recycle(
                                 rx,
                                 shared_state_closure.clone(),
@@ -924,7 +933,7 @@ pub fn start_audio_thread(
                 let (tx, rx) = bounded::<DspMessage>(32);
 
                 {
-                    let mut state = shared_state.lock().unwrap();
+                    let mut state = shared_state.lock().unwrap_or_else(|e| e.into_inner());
                     state.is_dummy_audio_output = true;
                     populate_state_from_audio_source(
                         &mut state,
@@ -934,19 +943,27 @@ pub fn start_audio_thread(
                     );
                 }
 
-                let max_frequency = { shared_state.lock().unwrap().max_frequency };
-                spawn_dsp_thread(
+                let (stream_recycle_tx, stream_recycle_rx) = allocate_rt_dsp_pool(window_size, 2);
+                let max_frequency = {
+                    shared_state
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .max_frequency
+                };
+                spawn_dsp_thread_with_recycle(
                     rx,
                     shared_state.clone(),
                     sample_rate,
                     max_frequency,
                     window_size,
+                    Some(stream_recycle_tx),
                 );
 
                 run_dummy(
                     audio_source,
                     shared_state,
                     tx,
+                    stream_recycle_rx,
                     sample_rate,
                     window_size,
                     file_path,
@@ -1513,6 +1530,7 @@ fn run_dummy(
     audio_source: Box<dyn AudioSource>,
     shared_state: Arc<Mutex<AppState>>,
     tx: Sender<DspMessage>,
+    stream_recycle_rx: Receiver<DspMessage>,
     sample_rate: u32,
     window_size: usize,
     current_path: &str,
@@ -1551,10 +1569,9 @@ fn run_dummy(
         let mut channel_fft_buffers: Vec<Vec<f32>> =
             vec![vec![0.0; window_size]; hardware_channels.max(12)];
         let mut fft_index = 0;
-        let recycle_rx = dsp_recycle_channel().1.clone();
 
         let (mut was_paused, mut latest_seek_epoch, mut upmix_cfg) = {
-            let state = shared_state_dummy.lock().unwrap();
+            let state = shared_state_dummy.lock().unwrap_or_else(|e| e.into_inner());
             (state.is_paused, state.seek_epoch, state.surround_upmix)
         };
         let mut upmixer_dsp = SurroundUpmixerDsp::new(sample_rate);
@@ -1662,8 +1679,8 @@ fn run_dummy(
                         )
                     };
 
-                    let msg = build_recycled_dsp_message(
-                        &recycle_rx,
+                    if let Some(msg) = try_build_rt_dsp_message(
+                        &stream_recycle_rx,
                         &fft_buffer,
                         &channel_fft_buffers,
                         fft_index,
@@ -1677,10 +1694,9 @@ fn run_dummy(
                         chunk.current_seconds,
                         &chunk.current_row_string,
                         chunk.seek_epoch,
-                        true,
-                    );
-
-                    let _ = tx.try_send(msg);
+                    ) {
+                        let _ = tx.try_send(msg);
+                    }
 
                     if let Ok(mut state) = shared_state_dummy.try_lock()
                         && chunk.seek_epoch == state.seek_epoch
@@ -1751,7 +1767,7 @@ fn run_linux_pipewire_mpegh_714(
     let sample_rate = crate::mpegh::MPEGH_SAMPLE_RATE;
     let hardware_channels = 12usize;
     let max_frequency = {
-        let mut state = shared_state.lock().unwrap();
+        let mut state = shared_state.lock().unwrap_or_else(|e| e.into_inner());
         populate_state_from_audio_source(
             &mut state,
             audio_source.as_mut(),
@@ -1765,12 +1781,14 @@ fn run_linux_pipewire_mpegh_714(
 
     let (tx, rx) = bounded::<DspMessage>(32);
     let window_size = calculate_power_of_two_window_size(sample_rate);
-    spawn_dsp_thread(
+    let (stream_recycle_tx, stream_recycle_rx) = allocate_rt_dsp_pool(window_size, 12);
+    spawn_dsp_thread_with_recycle(
         rx,
         shared_state.clone(),
         sample_rate,
         max_frequency,
         window_size,
+        Some(stream_recycle_tx),
     );
 
     let stop_token = Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -1803,11 +1821,12 @@ fn run_linux_pipewire_mpegh_714(
         let mut fft_buffer = vec![0.0f32; window_size];
         let mut channel_fft_buffers = vec![vec![0.0f32; window_size]; 12];
         let mut fft_index = 0usize;
-        let recycle_rx = dsp_recycle_channel().1.clone();
         let mut upmixer_dsp = SurroundUpmixerDsp::new(sample_rate);
         let mut upmix_peak_vus = [0.0f32; 12];
         let (mut latest_seek_epoch, rt_control_thread) = {
-            let mut s = shared_state_thread.lock().unwrap();
+            let mut s = shared_state_thread
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
             s.sync_rt_control();
             (s.seek_epoch, Arc::clone(&s.rt_control))
         };
@@ -1858,6 +1877,8 @@ fn run_linux_pipewire_mpegh_714(
                     if upmix_active {
                         upmixer_dsp.sync_config(&upmix_cfg, sample_rate);
                     }
+                    let need_all_channels = rt_control_thread.need_gpu_spectrum()
+                        || rt_control_thread.need_multichannel_raw();
                     let src_ch = (chunk.spatial_channels as usize).max(1);
                     let target_upmix = upmix_active && src_ch < 12;
                     let use_upmixer =
@@ -1877,7 +1898,9 @@ fn run_linux_pipewire_mpegh_714(
                             for (c, &raw_s) in out_channels.iter().enumerate() {
                                 let s = raw_s.clamp(-1.0, 1.0);
                                 upmix_peak_vus[c] = upmix_peak_vus[c].max(s.abs());
-                                channel_fft_buffers[c][fft_index] = s;
+                                if need_all_channels || c == 0 {
+                                    channel_fft_buffers[c][fft_index] = s;
+                                }
                             }
                             let mono = compute_fft_mono_sample(frame_slice, src_ch);
                             fft_buffer[fft_index] = mono;
@@ -1912,7 +1935,9 @@ fn run_linux_pipewire_mpegh_714(
                                     _ => 0.25,
                                 };
                                 mono += s * ch_weight;
-                                channel_fft_buffers[c][fft_index] = s;
+                                if need_all_channels || c == 0 {
+                                    channel_fft_buffers[c][fft_index] = s;
+                                }
                             }
                             fft_buffer[fft_index] = mono.clamp(-1.0, 1.0);
                             fft_index = (fft_index + 1) % window_size;
@@ -1943,13 +1968,14 @@ fn run_linux_pipewire_mpegh_714(
                     } else {
                         (12.min(chunk.channel_vus.len().max(1)), &chunk.channel_vus)
                     };
-                    let msg = build_recycled_dsp_message(
-                        &recycle_rx,
+                    let active_dsp_channels = if need_all_channels { dsp_channels } else { 1 };
+                    if let Some(msg) = try_build_rt_dsp_message(
+                        &stream_recycle_rx,
                         &fft_buffer,
                         &channel_fft_buffers,
                         fft_index,
                         window_size,
-                        dsp_channels,
+                        active_dsp_channels,
                         vu_slice,
                         chunk.current_order,
                         chunk.current_row,
@@ -1958,10 +1984,10 @@ fn run_linux_pipewire_mpegh_714(
                         chunk.current_seconds,
                         &chunk.current_row_string,
                         chunk.seek_epoch,
-                        true,
-                    );
+                    ) {
+                        let _ = tx.try_send(msg);
+                    }
                     upmix_peak_vus = [0.0f32; 12];
-                    let _ = tx.try_send(msg);
                     let _ = free_tx.push(chunk);
                 }
                 None => {
@@ -2847,6 +2873,7 @@ fn run_wasapi_exclusive_multichannel(
         rtrb::Consumer<AudioChunk>,
         rtrb::Producer<AudioChunk>,
         Sender<DspMessage>,
+        Receiver<DspMessage>,
         Sender<()>,
     )>(1);
 
@@ -3214,12 +3241,13 @@ fn run_wasapi_exclusive_multichannel(
             return;
         }
 
-        let (mut ready_rx, mut free_tx, tx, _shutdown_guard) = match pipe_rx.recv() {
-            Ok(pipes) => pipes,
-            Err(_) => {
-                return;
-            }
-        };
+        let (mut ready_rx, mut free_tx, tx, stream_recycle_rx, _shutdown_guard) =
+            match pipe_rx.recv() {
+                Ok(pipes) => pipes,
+                Err(_) => {
+                    return;
+                }
+            };
 
         let hardware_channels = negotiated_channels as usize;
         let bytes_per_sample = negotiated_fmt.bytes_per_sample();
@@ -3233,7 +3261,6 @@ fn run_wasapi_exclusive_multichannel(
         let mut fft_buffer = vec![0.0f32; window_size];
         let mut channel_fft_buffers = vec![vec![0.0f32; window_size]; hardware_channels.max(12)];
         let mut fft_index = 0usize;
-        let recycle_rx = dsp_recycle_channel().1.clone();
         let dsp_send_interval = (negotiated_rate as usize / 120).max(1);
         let mut frames_since_last_dsp_send = dsp_send_interval;
 
@@ -3280,7 +3307,9 @@ fn run_wasapi_exclusive_multichannel(
         };
 
         let (mut latest_seek_epoch, rt_control) = {
-            let mut state = shared_state_thread.lock().unwrap();
+            let mut state = shared_state_thread
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
             state.sync_rt_control();
             (state.seek_epoch, Arc::clone(&state.rt_control))
         };
@@ -3518,6 +3547,8 @@ fn run_wasapi_exclusive_multichannel(
 
             let mut frames_written = 0usize;
             let upmix_active = upmix_cfg.is_active_for_hardware(hardware_channels as i32);
+            let need_all_channels =
+                rt_control.need_gpu_spectrum() || rt_control.need_multichannel_raw();
 
             if let Some(ref mut spatial) = spatial_state {
                 let mut dyn_count = 0u32;
@@ -3656,8 +3687,9 @@ fn run_wasapi_exclusive_multichannel(
                         let frames_needed = frames_to_render - frames_written;
 
                         if frames_available == 0 {
-                            let c = current_chunk.take().unwrap();
-                            let _ = free_tx.push(c);
+                            if let Some(c) = current_chunk.take() {
+                                let _ = free_tx.push(c);
+                            }
                             continue;
                         }
 
@@ -3696,7 +3728,9 @@ fn run_wasapi_exclusive_multichannel(
                                         *obj_ptrs[c].add(dst_frame_idx) = s;
                                     }
                                     upmix_peak_vus[c] = upmix_peak_vus[c].max(s.abs());
-                                    channel_fft_buffers[c][fft_index] = s;
+                                    if need_all_channels || c == 0 {
+                                        channel_fft_buffers[c][fft_index] = s;
+                                    }
                                 }
 
                                 let mono = compute_fft_mono_sample(frame_slice, src_ch) * fade_gain;
@@ -3744,7 +3778,9 @@ fn run_wasapi_exclusive_multichannel(
                                         _ => 0.25,
                                     };
                                     mono += sample * ch_weight;
-                                    channel_fft_buffers[c][fft_index] = sample;
+                                    if need_all_channels || c == 0 {
+                                        channel_fft_buffers[c][fft_index] = sample;
+                                    }
                                 }
 
                                 fft_buffer[fft_index] = mono.clamp(-1.0, 1.0);
@@ -3906,8 +3942,9 @@ fn run_wasapi_exclusive_multichannel(
                             let frames_available =
                                 chunk.valid_frames.saturating_sub(chunk_frame_pos);
                             if frames_available == 0 {
-                                let c = current_chunk.take().unwrap();
-                                let _ = free_tx.push(c);
+                                if let Some(c) = current_chunk.take() {
+                                    let _ = free_tx.push(c);
+                                }
                                 continue;
                             }
 
@@ -3943,7 +3980,9 @@ fn run_wasapi_exclusive_multichannel(
                                     for c in 0..12 {
                                         let s = out_channels[c];
                                         upmix_peak_vus[c] = upmix_peak_vus[c].max(s.abs());
-                                        channel_fft_buffers[c][fft_index] = s;
+                                        if need_all_channels || c == 0 {
+                                            channel_fft_buffers[c][fft_index] = s;
+                                        }
                                     }
                                     let mono =
                                         compute_fft_mono_sample(frame_slice, src_ch) * fade_gain;
@@ -3977,7 +4016,9 @@ fn run_wasapi_exclusive_multichannel(
                                             _ => 0.25,
                                         };
                                         mono += sample * ch_weight;
-                                        channel_fft_buffers[c][fft_index] = sample;
+                                        if need_all_channels || c == 0 {
+                                            channel_fft_buffers[c][fft_index] = sample;
+                                        }
                                     }
                                     fft_buffer[fft_index] = mono.clamp(-1.0, 1.0);
                                     fft_index = (fft_index + 1) % window_size;
@@ -3994,8 +4035,9 @@ fn run_wasapi_exclusive_multichannel(
                             }
 
                             if chunk_frame_pos >= chunk.valid_frames {
-                                let c = current_chunk.take().unwrap();
-                                let _ = free_tx.push(c);
+                                if let Some(c) = current_chunk.take() {
+                                    let _ = free_tx.push(c);
+                                }
                             }
                         }
                     }
@@ -4052,8 +4094,9 @@ fn run_wasapi_exclusive_multichannel(
                             let frames_needed = frames_to_render - frames_written;
 
                             if frames_available == 0 {
-                                let c = current_chunk.take().unwrap();
-                                let _ = free_tx.push(c);
+                                if let Some(c) = current_chunk.take() {
+                                    let _ = free_tx.push(c);
+                                }
                                 continue;
                             }
 
@@ -4123,7 +4166,9 @@ fn run_wasapi_exclusive_multichannel(
                                     for c in 0..active_ch {
                                         let s = out_channels[c] * fade_gain;
                                         upmix_peak_vus[c] = upmix_peak_vus[c].max(s.abs());
-                                        channel_fft_buffers[c][fft_index] = s;
+                                        if need_all_channels || c == 0 {
+                                            channel_fft_buffers[c][fft_index] = s;
+                                        }
                                     }
 
                                     let mono =
@@ -4169,7 +4214,9 @@ fn run_wasapi_exclusive_multichannel(
                                             _ => 0.25,
                                         };
                                         mono += sample * ch_weight;
-                                        channel_fft_buffers[c][fft_index] = sample;
+                                        if need_all_channels || c == 0 {
+                                            channel_fft_buffers[c][fft_index] = sample;
+                                        }
                                     }
 
                                     fft_buffer[fft_index] = mono.clamp(-1.0, 1.0);
@@ -4226,13 +4273,14 @@ fn run_wasapi_exclusive_multichannel(
                     )
                 };
 
-                let msg = build_recycled_dsp_message(
-                    &recycle_rx,
+                let active_dsp_channels = if need_all_channels { dsp_channels } else { 1 };
+                if let Some(msg) = try_build_rt_dsp_message(
+                    &stream_recycle_rx,
                     &fft_buffer,
                     &channel_fft_buffers,
                     fft_index,
                     window_size,
-                    dsp_channels,
+                    active_dsp_channels,
                     vu_slice,
                     last_current_order,
                     last_current_row,
@@ -4241,12 +4289,12 @@ fn run_wasapi_exclusive_multichannel(
                     play_time,
                     &last_current_row_string,
                     last_seek_epoch,
-                    true,
-                );
+                ) {
+                    let _ = tx.try_send(msg);
+                }
                 if upmix_active {
                     upmix_peak_vus = [0.0f32; 12];
                 }
-                let _ = tx.try_send(msg);
             }
         }
 
@@ -4324,7 +4372,7 @@ fn run_wasapi_exclusive_multichannel(
         .ok_or_else(|| anyhow::anyhow!("No audio source available"))?;
 
     let max_frequency = {
-        let mut state = shared_state.lock().unwrap();
+        let mut state = shared_state.lock().unwrap_or_else(|e| e.into_inner());
         populate_state_from_audio_source(
             &mut state,
             audio_source.as_mut(),
@@ -4338,15 +4386,17 @@ fn run_wasapi_exclusive_multichannel(
 
     let (tx, rx) = bounded::<DspMessage>(32);
     let window_size = calculate_power_of_two_window_size(negotiated_rate);
-    spawn_dsp_thread(
+    let hardware_channels = negotiated_channels as usize;
+    let (stream_recycle_tx, stream_recycle_rx) =
+        allocate_rt_dsp_pool(window_size, hardware_channels.clamp(1, 32));
+    spawn_dsp_thread_with_recycle(
         rx,
         shared_state.clone(),
         negotiated_rate,
         max_frequency,
         window_size,
+        Some(stream_recycle_tx),
     );
-
-    let hardware_channels = negotiated_channels as usize;
     let chunk_frames = 1024;
     let pool_size = ((negotiated_rate as usize * 8) / chunk_frames).clamp(384, 1024);
 
@@ -4370,7 +4420,10 @@ fn run_wasapi_exclusive_multichannel(
         Some(shutdown_rx),
     );
 
-    if pipe_tx.send((ready_rx, free_tx, tx, shutdown_tx)).is_err() {
+    if pipe_tx
+        .send((ready_rx, free_tx, tx, stream_recycle_rx, shutdown_tx))
+        .is_err()
+    {
         stop_token.store(true, std::sync::atomic::Ordering::Relaxed);
         let _ = thread_handle.join();
         return Err(anyhow::anyhow!(
@@ -4388,74 +4441,6 @@ pub(in crate::audio) fn copy_ring_buffer(dst: &mut [f32], src: &[f32], split_idx
     let tail_len = window_size - split;
     dst[..tail_len].copy_from_slice(&src[split..window_size]);
     dst[tail_len..window_size].copy_from_slice(&src[..split]);
-}
-
-#[allow(clippy::too_many_arguments)]
-#[inline]
-fn build_recycled_dsp_message(
-    recycle_rx: &Receiver<DspMessage>,
-    fft_buffer: &[f32],
-    channel_fft_buffers: &[Vec<f32>],
-    fft_index: usize,
-    window_size: usize,
-    hardware_channels: usize,
-    channel_vus: &[f32],
-    current_order: i32,
-    current_row: i32,
-    bpm: i32,
-    speed: i32,
-    current_seconds: f64,
-    current_row_string: &str,
-    seek_epoch: u64,
-    copy_audio: bool,
-) -> DspMessage {
-    let mut msg = recycle_rx.try_recv().unwrap_or_else(|_| DspMessage {
-        audio_data: vec![0.0; window_size],
-        channel_vus: Vec::with_capacity(hardware_channels.max(16)),
-        current_order: 0,
-        current_row: 0,
-        bpm: 0,
-        speed: 0,
-        current_seconds: 0.0,
-        current_row_string: String::with_capacity(256),
-        channel_audio_data: vec![vec![0.0; window_size]; hardware_channels],
-        seek_epoch: 0,
-    });
-
-    if copy_audio {
-        if msg.audio_data.len() != window_size {
-            msg.audio_data.resize(window_size, 0.0);
-        }
-        copy_ring_buffer(&mut msg.audio_data, fft_buffer, fft_index);
-
-        if msg.channel_audio_data.len() != hardware_channels {
-            msg.channel_audio_data
-                .resize_with(hardware_channels, || vec![0.0; window_size]);
-        }
-        for (dst_ch, src_ch) in msg
-            .channel_audio_data
-            .iter_mut()
-            .zip(channel_fft_buffers.iter())
-            .take(hardware_channels)
-        {
-            if dst_ch.len() != window_size {
-                dst_ch.resize(window_size, 0.0);
-            }
-            copy_ring_buffer(dst_ch, src_ch, fft_index);
-        }
-    }
-
-    msg.channel_vus.clear();
-    msg.channel_vus.extend_from_slice(channel_vus);
-    msg.current_order = current_order;
-    msg.current_row = current_row;
-    msg.bpm = bpm;
-    msg.speed = speed;
-    msg.current_seconds = current_seconds;
-    msg.current_row_string.clear();
-    msg.current_row_string.push_str(current_row_string);
-    msg.seek_epoch = seek_epoch;
-    msg
 }
 
 const RT_DSP_POOL_CAPACITY: usize = 40;
@@ -4667,7 +4652,7 @@ where
         .map(|s| s.get_num_channels())
         .unwrap_or(2);
     let (mut latest_seek_epoch, rt_control) = {
-        let mut state = shared_state.lock().unwrap();
+        let mut state = shared_state.lock().unwrap_or_else(|e| e.into_inner());
         if hardware_channels <= 2 {
             state.surround_upmix.enabled = false;
         } else if !state.surround_upmix.user_overridden {
@@ -4712,8 +4697,9 @@ where
             if let Some(ref c) = current_chunk
                 && c.seek_epoch < latest_seek_epoch
             {
-                let stale = current_chunk.take().unwrap();
-                let _ = free_tx_cb.push(stale);
+                if let Some(stale) = current_chunk.take() {
+                    let _ = free_tx_cb.push(stale);
+                }
                 chunk_frame_pos = 0;
             }
             flush_stale_ready_chunks(&mut ready_rx_cb, &mut free_tx_cb, latest_seek_epoch);
@@ -4783,8 +4769,9 @@ where
                     let frames_needed = frames_to_render - frames_written;
 
                     if frames_available == 0 {
-                        let c = current_chunk.take().unwrap();
-                        let _ = free_tx_cb.push(c);
+                        if let Some(c) = current_chunk.take() {
+                            let _ = free_tx_cb.push(c);
+                        }
                         continue;
                     }
 
@@ -5052,7 +5039,7 @@ where
         .take()
         .ok_or_else(|| anyhow::anyhow!("No audio source available"))?;
     {
-        let mut state = shared_state.lock().unwrap();
+        let mut state = shared_state.lock().unwrap_or_else(|e| e.into_inner());
         populate_state_from_audio_source(
             &mut state,
             audio_source.as_mut(),
@@ -5084,6 +5071,15 @@ where
     Ok((stream, stop_token, stream_recycle_tx, keep_alive))
 }
 
+#[inline]
+pub(crate) fn mic_sample_to_f32<T>(sample: T) -> f32
+where
+    T: cpal::Sample,
+    f32: cpal::FromSample<T>,
+{
+    sample.to_sample::<f32>()
+}
+
 fn run_mic<T>(
     device: &cpal::Device,
     config: &cpal::StreamConfig,
@@ -5093,7 +5089,8 @@ fn run_mic<T>(
     _sample_rate: u32,
 ) -> Result<(cpal::Stream, Sender<DspMessage>, CpalStreamKeepAlive)>
 where
-    T: cpal::Sample + cpal::FromSample<f32> + cpal::SizedSample + Into<f32>,
+    T: cpal::Sample + cpal::SizedSample,
+    f32: cpal::FromSample<T>,
 {
     let channels = config.channels as usize;
     let sample_rate = config.sample_rate.max(1);
@@ -5117,7 +5114,7 @@ where
     let mut captured_frames: u64 = 0;
 
     let rt_control = {
-        let mut state = shared_state.lock().unwrap();
+        let mut state = shared_state.lock().unwrap_or_else(|e| e.into_inner());
         state.sync_rt_control();
         Arc::clone(&state.rt_control)
     };
@@ -5139,15 +5136,19 @@ where
             channel_peaks.fill(0.0);
             let mut frames_written = 0;
 
-            for frame in data.chunks(channels.max(1)) {
-                let left = frame[0].into();
-                let right = if channels >= 2 { frame[1].into() } else { left };
+            for frame in data.chunks_exact(channels.max(1)) {
+                let left = mic_sample_to_f32(frame[0]);
+                let right = if channels >= 2 {
+                    mic_sample_to_f32(frame[1])
+                } else {
+                    left
+                };
 
                 let mono = (left + right) / 2.0;
                 fft_buffer[fft_index] = mono;
                 for c in 0..channels {
                     let s: f32 = if c < frame.len() {
-                        frame[c].into()
+                        mic_sample_to_f32(frame[c])
                     } else {
                         0.0
                     };

@@ -39,7 +39,6 @@ pub enum TouchGesture {
     SingleTap { x: f32, y: f32 },
     DoubleTap { x: f32, y: f32 },
     TwoFingerTap,
-    TwoFingerDoubleTap,
     ThreeFingerTap,
     Scrub { pct: f32 },
     ScrubEnd,

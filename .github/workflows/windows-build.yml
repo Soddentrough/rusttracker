@@ -36,6 +36,8 @@ jobs:
           mingw-w64-x86_64-pkgconf
           
     - name: Build RustTracker
+      # NOTE: MSYS2 `mingw-w64-x86_64-ffmpeg` is GPL-configured; pass `--no-default-features`
+      # if redistributing standalone bundles without linking `libmpeghe` alongside GPL FFmpeg.
       env:
         PKG_CONFIG_PATH: "/mingw64/lib/pkgconfig"
         CPATH: "/mingw64/include"

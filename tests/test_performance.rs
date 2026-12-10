@@ -4991,18 +4991,90 @@ fn test_flip_disc_compute_and_render_verification() {
         }
 
         let cases = [
-            (1280u32, 720u32, true, crate::state::FlipDiscMode::Ripples, "flip_disc_16x9.png"),
-            (1400u32, 400u32, true, crate::state::FlipDiscMode::Ripples, "flip_disc_ultrawide.png"),
-            (540u32, 960u32, true, crate::state::FlipDiscMode::Ripples, "flip_disc_portrait.png"),
-            (1280u32, 720u32, false, crate::state::FlipDiscMode::Ripples, "flip_disc_quiet_16x9.png"),
-            (1280u32, 720u32, true, crate::state::FlipDiscMode::Flocking, "flip_disc_flocking_16x9.png"),
-            (1280u32, 720u32, false, crate::state::FlipDiscMode::Flocking, "flip_disc_flocking_quiet_16x9.png"),
-            (1280u32, 720u32, true, crate::state::FlipDiscMode::SonarSweep, "flip_disc_sonar_16x9.png"),
-            (1280u32, 720u32, false, crate::state::FlipDiscMode::SonarSweep, "flip_disc_sonar_quiet_16x9.png"),
-            (1280u32, 720u32, true, crate::state::FlipDiscMode::MechanicalGravity, "flip_disc_gravity_16x9.png"),
-            (1280u32, 720u32, false, crate::state::FlipDiscMode::MechanicalGravity, "flip_disc_gravity_quiet_16x9.png"),
-            (1280u32, 720u32, true, crate::state::FlipDiscMode::KineticRain, "flip_disc_rain_16x9.png"),
-            (1280u32, 720u32, false, crate::state::FlipDiscMode::KineticRain, "flip_disc_rain_quiet_16x9.png"),
+            (
+                1280u32,
+                720u32,
+                true,
+                crate::state::FlipDiscMode::Ripples,
+                "flip_disc_16x9.png",
+            ),
+            (
+                1400u32,
+                400u32,
+                true,
+                crate::state::FlipDiscMode::Ripples,
+                "flip_disc_ultrawide.png",
+            ),
+            (
+                540u32,
+                960u32,
+                true,
+                crate::state::FlipDiscMode::Ripples,
+                "flip_disc_portrait.png",
+            ),
+            (
+                1280u32,
+                720u32,
+                false,
+                crate::state::FlipDiscMode::Ripples,
+                "flip_disc_quiet_16x9.png",
+            ),
+            (
+                1280u32,
+                720u32,
+                true,
+                crate::state::FlipDiscMode::Flocking,
+                "flip_disc_flocking_16x9.png",
+            ),
+            (
+                1280u32,
+                720u32,
+                false,
+                crate::state::FlipDiscMode::Flocking,
+                "flip_disc_flocking_quiet_16x9.png",
+            ),
+            (
+                1280u32,
+                720u32,
+                true,
+                crate::state::FlipDiscMode::SonarSweep,
+                "flip_disc_sonar_16x9.png",
+            ),
+            (
+                1280u32,
+                720u32,
+                false,
+                crate::state::FlipDiscMode::SonarSweep,
+                "flip_disc_sonar_quiet_16x9.png",
+            ),
+            (
+                1280u32,
+                720u32,
+                true,
+                crate::state::FlipDiscMode::MechanicalGravity,
+                "flip_disc_gravity_16x9.png",
+            ),
+            (
+                1280u32,
+                720u32,
+                false,
+                crate::state::FlipDiscMode::MechanicalGravity,
+                "flip_disc_gravity_quiet_16x9.png",
+            ),
+            (
+                1280u32,
+                720u32,
+                true,
+                crate::state::FlipDiscMode::KineticRain,
+                "flip_disc_rain_16x9.png",
+            ),
+            (
+                1280u32,
+                720u32,
+                false,
+                crate::state::FlipDiscMode::KineticRain,
+                "flip_disc_rain_quiet_16x9.png",
+            ),
         ];
 
         let mut loud_16x9_rgba: Option<Vec<u8>> = None;
@@ -5716,13 +5788,48 @@ fn test_synthwave_racer_cameras_and_lighting() {
 
         let smooth_time = 2.6_f32;
         let cases = [
-            (1280u32, 720u32, state::SynthwaveRacerCamera::Chase, "racer_chase_16x9.png"),
-            (1280u32, 720u32, state::SynthwaveRacerCamera::HeroFront, "racer_hero_front_16x9.png"),
-            (1280u32, 720u32, state::SynthwaveRacerCamera::LowWheel, "racer_low_wheel_16x9.png"),
-            (1280u32, 720u32, state::SynthwaveRacerCamera::Hood, "racer_hood_16x9.png"),
-            (1280u32, 720u32, state::SynthwaveRacerCamera::Helicopter, "racer_helicopter_16x9.png"),
-            (1400u32, 400u32, state::SynthwaveRacerCamera::HeroFront, "racer_hero_front_ultrawide.png"),
-            (540u32, 960u32, state::SynthwaveRacerCamera::LowWheel, "racer_low_wheel_portrait.png"),
+            (
+                1280u32,
+                720u32,
+                state::SynthwaveRacerCamera::Chase,
+                "racer_chase_16x9.png",
+            ),
+            (
+                1280u32,
+                720u32,
+                state::SynthwaveRacerCamera::HeroFront,
+                "racer_hero_front_16x9.png",
+            ),
+            (
+                1280u32,
+                720u32,
+                state::SynthwaveRacerCamera::LowWheel,
+                "racer_low_wheel_16x9.png",
+            ),
+            (
+                1280u32,
+                720u32,
+                state::SynthwaveRacerCamera::Hood,
+                "racer_hood_16x9.png",
+            ),
+            (
+                1280u32,
+                720u32,
+                state::SynthwaveRacerCamera::Helicopter,
+                "racer_helicopter_16x9.png",
+            ),
+            (
+                1400u32,
+                400u32,
+                state::SynthwaveRacerCamera::HeroFront,
+                "racer_hero_front_ultrawide.png",
+            ),
+            (
+                540u32,
+                960u32,
+                state::SynthwaveRacerCamera::LowWheel,
+                "racer_low_wheel_portrait.png",
+            ),
         ];
 
         let mut frame_16x9_images: Vec<(state::SynthwaveRacerCamera, Vec<u8>)> = Vec::new();
@@ -5912,11 +6019,16 @@ fn test_synthwave_racer_cameras_and_lighting() {
                 luma_sq_sum += luma * luma;
             }
             let mean_luma = luma_sum / total_px as f64;
-            let luma_std = (luma_sq_sum / total_px as f64 - mean_luma * mean_luma).max(0.0).sqrt();
+            let luma_std = (luma_sq_sum / total_px as f64 - mean_luma * mean_luma)
+                .max(0.0)
+                .sqrt();
             println!(
                 "Racer {filename} ({w}x{h}): mean_luma={mean_luma:.4}, std={luma_std:.4}, warm_red={warm_red_car_px}, sentinel_leaks={sentinel_leaks}"
             );
-            assert_eq!(sentinel_leaks, 0, "{filename} must have zero sky/gap sentinel leaks");
+            assert_eq!(
+                sentinel_leaks, 0,
+                "{filename} must have zero sky/gap sentinel leaks"
+            );
             assert!(
                 luma_std > 0.05,
                 "{filename} rendered too flat (luma_std={luma_std:.4})"
@@ -5968,8 +6080,13 @@ fn test_synthwave_racer_cameras_and_lighting() {
                 );
                 let cu = engine::CameraUniforms {
                     view_matrix: glam::Mat4::look_at_rh(eye, target, up).to_cols_array_2d(),
-                    proj_matrix: glam::Mat4::perspective_rh_gl(fov_deg.to_radians(), aspect, 0.1, 1000.0)
-                        .to_cols_array_2d(),
+                    proj_matrix: glam::Mat4::perspective_rh_gl(
+                        fov_deg.to_radians(),
+                        aspect,
+                        0.1,
+                        1000.0,
+                    )
+                    .to_cols_array_2d(),
                 };
                 queue.write_buffer(&cam_buf, 0, bytemuck::cast_slice(&[cu]));
 
@@ -6025,7 +6142,8 @@ fn test_synthwave_racer_cameras_and_lighting() {
                 let iters = 10;
                 let mut sum_ms = 0.0_f32;
                 for _ in 0..iters {
-                    let mut enc = device.create_command_encoder(&CommandEncoderDescriptor::default());
+                    let mut enc =
+                        device.create_command_encoder(&CommandEncoderDescriptor::default());
                     {
                         let mut rp = enc.begin_render_pass(&RenderPassDescriptor {
                             label: Some("Racer Perf Pass"),

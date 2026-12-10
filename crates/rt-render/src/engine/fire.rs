@@ -265,11 +265,19 @@ impl VulkanEngine {
         }
     }
 
+    pub(crate) fn advance_retro_fire_steps(accum: &mut f32, frame_dt: f32) -> u32 {
+        let dt = frame_dt.clamp(0.001, 0.05);
+        *accum = (*accum + dt * 60.0).min(3.0);
+        let steps = accum.floor() as u32;
+        *accum = (*accum - steps as f32).max(0.0);
+        steps
+    }
+
     pub fn update_retro_fire(&mut self, state: &crate::state::AppState, uniforms: &AudioUniforms) {
-        let dt = uniforms.frame_dt.clamp(0.001, 0.05);
-        self.retro_fire_accum = (self.retro_fire_accum + dt * 60.0).min(3.0);
-        let steps = (self.retro_fire_accum.floor() as u32).max(1);
-        self.retro_fire_accum = (self.retro_fire_accum - steps as f32).max(0.0);
+        let steps = Self::advance_retro_fire_steps(&mut self.retro_fire_accum, uniforms.frame_dt);
+        if steps == 0 {
+            return;
+        }
 
         for _ in 0..steps {
             Self::update_retro_fire_grid(

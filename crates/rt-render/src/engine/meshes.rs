@@ -2315,9 +2315,16 @@ pub fn generate_synthwave_racer_mesh() -> (Vec<Vertex>, Vec<u32>) {
     }
     // Rubber tire inner sidewall rings + solid inner wheel barrels (eliminating see-through gap)
     let sidewall_segs = 24usize;
-    for &(z_ax, y_ax, r_in, r_out) in &[(6.35_f32, 0.315_f32, 0.20_f32, 0.30_f32), (4.15_f32, 0.335_f32, 0.22_f32, 0.335_f32)] {
+    for &(z_ax, y_ax, r_in, r_out) in &[
+        (6.35_f32, 0.315_f32, 0.20_f32, 0.30_f32),
+        (4.15_f32, 0.335_f32, 0.22_f32, 0.335_f32),
+    ] {
         for &x_face in &[-1.105_f32, -0.895_f32, 0.895_f32, 1.105_f32] {
-            let nx = if x_face < 0.0 && (x_face + 1.0).abs() > 0.05 { -1.0 } else if x_face > 0.0 && (x_face - 1.0).abs() > 0.05 { 1.0 } else if x_face < 0.0 { 1.0 } else { -1.0 };
+            let nx = if x_face.abs() > 1.0 {
+                x_face.signum()
+            } else {
+                -x_face.signum()
+            };
             for s in 0..sidewall_segs {
                 let a0 = (s as f32 / sidewall_segs as f32) * std::f32::consts::TAU;
                 let a1 = ((s + 1) as f32 / sidewall_segs as f32) * std::f32::consts::TAU;

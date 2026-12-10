@@ -4258,6 +4258,23 @@ fn test_upmixer_interleaved_stereo_block_matches_frame_by_frame() {
     }
 }
 
+#[test]
+fn test_mic_sample_to_f32_scaling() {
+    use super::playback::mic_sample_to_f32;
+
+    assert!((mic_sample_to_f32(-1.0f32) - (-1.0)).abs() < 1e-6);
+    assert_eq!(mic_sample_to_f32(0.0f32), 0.0);
+    assert!((mic_sample_to_f32(1.0f32) - 1.0).abs() < 1e-6);
+
+    assert!((mic_sample_to_f32(i16::MIN) - (-1.0)).abs() < 1e-4);
+    assert_eq!(mic_sample_to_f32(0i16), 0.0);
+    assert!((mic_sample_to_f32(i16::MAX) - 1.0).abs() < 1e-4);
+
+    assert!((mic_sample_to_f32(0u16) - (-1.0)).abs() < 1e-4);
+    assert!((mic_sample_to_f32(32768u16) - 0.0).abs() < 1e-4);
+    assert!((mic_sample_to_f32(u16::MAX) - 1.0).abs() < 1e-4);
+}
+
 #[cfg(windows)]
 #[ignore = "exercises live Windows Spatial Audio hardware reset/reactivation"]
 #[test]

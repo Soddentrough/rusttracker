@@ -2988,6 +2988,27 @@ pub fn push_planar_lookahead_slices(
     );
 }
 
+/// Returns `true` when running inside a SteamOS / Gamescope compositor session.
+pub fn is_gamescope_session() -> bool {
+    std::env::var("XDG_CURRENT_DESKTOP")
+        .unwrap_or_default()
+        .eq_ignore_ascii_case("gamescope")
+        || std::env::var("XDG_SESSION_DESKTOP")
+            .unwrap_or_default()
+            .eq_ignore_ascii_case("gamescope")
+}
+
+/// Returns `true` when running on Steam Deck hardware or inside SteamOS Gaming Mode.
+pub fn is_steam_game_mode() -> bool {
+    is_gamescope_session()
+        || std::env::var_os("STEAM_DECK").is_some()
+        || std::env::var_os("SteamDeck").is_some()
+        || std::env::var_os("SteamOS").is_some()
+        || std::fs::read_to_string("/sys/class/dmi/id/sys_vendor")
+            .map(|v| v.trim().to_ascii_lowercase().contains("valve"))
+            .unwrap_or(false)
+}
+
 /// Maps a video MIME type (e.g. Android `AMediaFormat` `"mime"`) to a human-readable codec name.
 pub fn video_mime_codec_label(mime: &str) -> &str {
     match mime.trim() {

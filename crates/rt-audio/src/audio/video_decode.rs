@@ -791,7 +791,8 @@ pub fn spawn_video_decoder_thread(
                     {
                         Ok((packet_epoch, packet)) => {
                             {
-                                let state = state_for_video.lock().unwrap();
+                                let state =
+                                    state_for_video.lock().unwrap_or_else(|e| e.into_inner());
                                 if state.seek_epoch > local_epoch {
                                     decoder.flush();
                                     local_epoch = state.seek_epoch;
@@ -888,7 +889,9 @@ pub fn spawn_video_decoder_thread(
                                     let mut skip_push = false;
                                     if is_first_frame_after_seek {
                                         let (cached_seconds, current_epoch, duration) = {
-                                            let state = state_for_video.lock().unwrap();
+                                            let state = state_for_video
+                                                .lock()
+                                                .unwrap_or_else(|e| e.into_inner());
                                             (
                                                 state.current_seconds,
                                                 state.seek_epoch,
@@ -925,7 +928,9 @@ pub fn spawn_video_decoder_thread(
                                                 is_paused,
                                                 track_ended,
                                             ) = {
-                                                let state = state_for_video.lock().unwrap();
+                                                let state = state_for_video
+                                                    .lock()
+                                                    .unwrap_or_else(|e| e.into_inner());
                                                 (
                                                     state.current_seconds,
                                                     state.seek_epoch,
@@ -973,7 +978,9 @@ pub fn spawn_video_decoder_thread(
                                             return;
                                         }
                                         let (current_epoch, is_paused, track_ended) = {
-                                            let state = state_for_video.lock().unwrap();
+                                            let state = state_for_video
+                                                .lock()
+                                                .unwrap_or_else(|e| e.into_inner());
                                             (state.seek_epoch, state.is_paused, state.track_ended)
                                         };
                                         if track_ended || current_epoch > local_epoch {

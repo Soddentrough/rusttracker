@@ -69,10 +69,14 @@ members = [
 ]
 resolver = "3"
 
+[features]
+default = ["mpegh"]
+mpegh = ["rt-audio/mpegh", "rt-decode/mpegh"]
+
 [dependencies]
 rt-core = { path = "crates/rt-core" }
-rt-decode = { path = "crates/rt-decode" }
-rt-audio = { path = "crates/rt-audio" }
+rt-decode = { path = "crates/rt-decode", default-features = false }
+rt-audio = { path = "crates/rt-audio", default-features = false }
 rt-render = { path = "crates/rt-render" }
 anyhow = "1.0.102"
 clap = { version = "4.6.1", features = ["derive"] }
