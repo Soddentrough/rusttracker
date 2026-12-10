@@ -643,6 +643,19 @@ pub const VISUALIZERS: &[VisualizerDef] = &[
         requires_acoustic_waves: false,
         heavy_shader: false,
     },
+    VisualizerDef {
+        id: 33,
+        name: "Harmonic Fluid Score",
+        filename: "vis_fluid_score.wgsl",
+        description: "Scrolling music score breaking the surface into turbulent Stable Fluids",
+        pipeline_type: PipelineType::FullscreenTriangle,
+        requires_history: false,
+        requires_fire: false,
+        requires_resynth: false,
+        requires_flip_water: false,
+        requires_acoustic_waves: false,
+        heavy_shader: false,
+    },
 ];
 
 #[repr(u32)]

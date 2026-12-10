@@ -1351,8 +1351,8 @@ fn test_hardware_capability_tier_and_vsync_stats_panel() {
     );
     assert_eq!(
         VISUALIZERS.len(),
-        20,
-        "All 20 visualizers must be compiled on every platform"
+        21,
+        "All 21 visualizers must be compiled on every platform"
     );
 
     let make_adapter = |name: &str, device_type: wgpu::DeviceType| wgpu::AdapterInfo {
@@ -3853,4 +3853,160 @@ fn test_url_dialog_escape_emits_close_action() {
         "Pressing Escape in Open Stream / Device modal must emit CloseUrlDialog (got {} actions)",
         actions.len()
     );
+}
+
+#[test]
+fn test_fluid_score_registration_sim_and_shaders() {
+    use super::fluid_score::{
+        FLUID_SCORE_LANE_COUNT, FluidScoreParams, FluidScoreSimState, midi_to_x,
+        parse_tracker_row_notes,
+    };
+    use crate::state::{PipelineType, VISUALIZERS};
+
+    // 1. Registry check
+    let vis = VISUALIZERS
+        .iter()
+        .find(|v| v.id == 33)
+        .expect("Harmonic Fluid Score (ID 33) must be registered");
+    assert_eq!(vis.name, "Harmonic Fluid Score");
+    assert_eq!(vis.filename, "vis_fluid_score.wgsl");
+    assert_eq!(vis.pipeline_type, PipelineType::FullscreenTriangle);
+    assert!(!vis.heavy_shader);
+    assert_eq!(std::mem::size_of::<FluidScoreParams>(), 576);
+
+    // 2. OpenMPT note parsing & MIDI X mapping
+    let parsed =
+        parse_tracker_row_notes("C-4 01 .. ... | F#5 02 v64 ... | === .. .. ... | --- .. .. ...");
+    assert_eq!(parsed.len(), 4);
+    assert_eq!(parsed[0], (0, Some(48), false));
+    assert_eq!(parsed[1], (1, Some(66), false));
+    assert_eq!(parsed[2], (2, None, true));
+    assert_eq!(parsed[3], (3, None, false));
+    assert!(midi_to_x(48) < midi_to_x(66));
+    assert!(midi_to_x(24) >= 0.05 && midi_to_x(108) <= 0.95);
+
+    // 3. Spectral polyphonic mode: multi-band peaks drive emitters & chord rungs
+    let mut sim = FluidScoreSimState::default();
+    let mut spec = [0.0f32; 1024];
+    spec[2..10].fill(78.0);
+    spec[35..65].fill(68.0);
+    spec[140..220].fill(54.0);
+    let empty_patterns: Vec<Vec<String>> = Vec::new();
+
+    let mut params = bytemuck::Zeroable::zeroed();
+    let mut lanes = [[0.0f32; 4]; FLUID_SCORE_LANE_COUNT];
+    for frame in 0..8 {
+        let (p, l, substeps) = sim.step(
+            &spec,
+            &[0.8, 0.75],
+            &empty_patterns,
+            0,
+            0,
+            None,
+            1.0 / 60.0,
+            16.0 / 9.0,
+            true,
+            frame as f32 / 60.0,
+            frame > 0,
+        );
+        assert!((1..=2).contains(&substeps));
+        params = p;
+        lanes = l;
+    }
+    assert_eq!(
+        params.mode_info[1], 0.0,
+        "Must report spectral mode when no tracker patterns"
+    );
+    assert!(
+        params.emitters.iter().any(|e| e[1] > 0.35),
+        "Loud chord spectrum must drive active fluid emitters"
+    );
+    assert!(
+        params.rungs.iter().any(|r| r[3] > 0.1),
+        "Simultaneous spectral voices must spawn upward-scrolling chord rungs"
+    );
+    assert!(lanes.iter().any(|l| l[1] > 0.3));
+
+    // 4. Tracker lookahead mode: future pattern rows populate S-curved lanes & chord rungs
+    let patterns = vec![vec![
+        "C-4 01 .. ... | E-4 01 .. ... | G-4 01 .. ... | --- .. .. ...".to_string(),
+        "--- .. .. ... | --- .. .. ... | --- .. .. ... | C-5 02 .. ...".to_string(),
+        "D-4 01 .. ... | F-4 01 .. ... | A-4 01 .. ... | --- .. .. ...".to_string(),
+        "--- .. .. ... | --- .. .. ... | --- .. .. ... | === .. .. ...".to_string(),
+    ]];
+    let (tp, tlanes, _) = sim.step(
+        &spec,
+        &[0.0, 0.85, 0.75, 0.65, 0.55],
+        &patterns,
+        0,
+        0,
+        Some(4),
+        1.0 / 60.0,
+        16.0 / 9.0,
+        true,
+        0.2,
+        true,
+    );
+    assert_eq!(tp.mode_info[1], 1.0, "Must report tracker lookahead mode");
+    assert!(
+        tp.rungs.iter().any(|r| r[3] > 0.5 && (r[1] - r[0]) > 0.05),
+        "Multi-note tracker rows must emit horizontal chord rungs"
+    );
+    assert_ne!(
+        tlanes[0][0], tlanes[2][0],
+        "Future pitch change on row 2 must bend voice 0's spline X coordinate"
+    );
+
+    // 5. Quiet / paused decay settles cleanly
+    let quiet_spec = [0.0f32; 1024];
+    for frame in 0..90 {
+        let (p, _, _) = sim.step(
+            &quiet_spec,
+            &[0.0, 0.0],
+            &empty_patterns,
+            0,
+            0,
+            None,
+            1.0 / 60.0,
+            16.0 / 9.0,
+            false,
+            1.0 + frame as f32 / 60.0,
+            true,
+        );
+        params = p;
+    }
+    assert!(
+        params.emitters.iter().all(|e| e[1] < 0.01),
+        "Paused/silent state must decay all emitters to zero"
+    );
+    assert!(
+        params.fluid_cfg[1] < 0.96,
+        "Silent mode must accelerate dye decay"
+    );
+
+    // 6. Naga parse + Capabilities::empty() validation for compute and fragment shaders
+    const SHADER_COMMON: &str = include_str!("../../../../src/shaders/_common.wgsl");
+    for (name, raw_src) in [
+        (
+            "vis_fluid_score.wgsl",
+            include_str!("../../../../src/shaders/vis_fluid_score.wgsl"),
+        ),
+        (
+            "fluid_score_compute.wgsl",
+            include_str!("../../../../src/shaders/fluid_score_compute.wgsl"),
+        ),
+    ] {
+        let resolved = raw_src.replace("// INCLUDE: common", SHADER_COMMON);
+        let mut frontend = wgpu::naga::front::wgsl::Frontend::new();
+        let module = frontend
+            .parse(&resolved)
+            .unwrap_or_else(|e| panic!("{name} parse error: {}", e.emit_to_string(&resolved)));
+        let mut validator = wgpu::naga::valid::Validator::new(
+            wgpu::naga::valid::ValidationFlags::all(),
+            wgpu::naga::valid::Capabilities::empty(),
+        );
+        validator
+            .validate(&module)
+            .unwrap_or_else(|e| panic!("{name} validation error: {e:?}"));
+    }
 }

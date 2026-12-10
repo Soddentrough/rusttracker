@@ -519,6 +519,108 @@ async fn run_perf_test() {
             immediate_size: 0,
         });
 
+    let fluid_score_params_buffer = device.create_buffer(&BufferDescriptor {
+        label: Some("Fluid Score Params Buffer"),
+        size: std::mem::size_of::<crate::engine::FluidScoreParams>() as u64,
+        usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let fluid_score_dye_buffer = device.create_buffer(&BufferDescriptor {
+        label: Some("Fluid Score Dye Buffer"),
+        size: (crate::engine::FLUID_DYE_COUNT as u64) * 16,
+        usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let fluid_score_sparkle_buffer = device.create_buffer(&BufferDescriptor {
+        label: Some("Fluid Score Sparkle Buffer"),
+        size: (crate::engine::FLUID_DYE_COUNT as u64) * 4,
+        usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let fluid_score_lanes_buffer = device.create_buffer(&BufferDescriptor {
+        label: Some("Fluid Score Lanes Buffer"),
+        size: (crate::engine::FLUID_SCORE_LANE_COUNT as u64) * 16,
+        usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let fluid_score_render_bind_group_layout =
+        device.create_bind_group_layout(&BindGroupLayoutDescriptor {
+            label: Some("Fluid Score Render Layout"),
+            entries: &[
+                BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: ShaderStages::FRAGMENT,
+                    ty: BindingType::Buffer {
+                        ty: BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: ShaderStages::FRAGMENT,
+                    ty: BindingType::Buffer {
+                        ty: BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: ShaderStages::FRAGMENT,
+                    ty: BindingType::Buffer {
+                        ty: BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: ShaderStages::FRAGMENT,
+                    ty: BindingType::Buffer {
+                        ty: BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+            ],
+        });
+    let fluid_score_render_bind_group = device.create_bind_group(&BindGroupDescriptor {
+        label: Some("Fluid Score Render Bind Group"),
+        layout: &fluid_score_render_bind_group_layout,
+        entries: &[
+            BindGroupEntry {
+                binding: 0,
+                resource: fluid_score_params_buffer.as_entire_binding(),
+            },
+            BindGroupEntry {
+                binding: 1,
+                resource: fluid_score_dye_buffer.as_entire_binding(),
+            },
+            BindGroupEntry {
+                binding: 2,
+                resource: fluid_score_sparkle_buffer.as_entire_binding(),
+            },
+            BindGroupEntry {
+                binding: 3,
+                resource: fluid_score_lanes_buffer.as_entire_binding(),
+            },
+        ],
+    });
+    let fluid_score_render_pipeline_layout =
+        device.create_pipeline_layout(&PipelineLayoutDescriptor {
+            label: Some("Fluid Score Render Pipeline Layout"),
+            bind_group_layouts: &[
+                Some(&bind_group_layout),
+                Some(&fluid_score_render_bind_group_layout),
+            ],
+            immediate_size: 0,
+        });
+
     let acoustic_volume_texture = device.create_texture(&TextureDescriptor {
         label: Some("Acoustic Wave 3D Volume Texture"),
         size: Extent3d {
@@ -795,6 +897,7 @@ async fn run_perf_test() {
             29 => include_str!("../src/shaders/vis_spectrum_canyon.wgsl"),
             31 => include_str!("../src/shaders/vis_neon_acoustic_room.wgsl"),
             32 => include_str!("../src/shaders/vis_flip_disc.wgsl"),
+            33 => include_str!("../src/shaders/vis_fluid_score.wgsl"),
             _ => include_str!("../src/shaders/vis_spectrum.wgsl"),
         }
     };
@@ -825,6 +928,8 @@ async fn run_perf_test() {
             &lyrics_render_pipeline_layout_3d
         } else if vis_def.id == 32 {
             &flip_disc_render_pipeline_layout
+        } else if vis_def.id == 33 {
+            &fluid_score_render_pipeline_layout
         } else if is_3d {
             &render_pipeline_layout_3d
         } else {
@@ -1118,6 +1223,8 @@ async fn run_perf_test() {
                 } else {
                     if vis_def.id == 32 {
                         rp.set_bind_group(1, &flip_disc_render_bind_group, &[]);
+                    } else if vis_def.id == 33 {
+                        rp.set_bind_group(1, &fluid_score_render_bind_group, &[]);
                     }
                     rp.draw(0..3, 0..1);
                 }
@@ -1243,6 +1350,8 @@ async fn run_perf_test() {
                 } else {
                     if vis_def.id == 32 {
                         rp.set_bind_group(1, &flip_disc_render_bind_group, &[]);
+                    } else if vis_def.id == 33 {
+                        rp.set_bind_group(1, &fluid_score_render_bind_group, &[]);
                     }
                     rp.draw(0..3, 0..1);
                 }
@@ -6222,6 +6331,838 @@ fn test_synthwave_racer_cameras_and_lighting() {
         assert!(
             !error_caught.load(std::sync::atomic::Ordering::SeqCst),
             "WGPU validation error was triggered during Synthwave Racer test!"
+        );
+    });
+}
+
+#[test]
+fn test_fluid_score_compute_and_render_verification() {
+    pollster::block_on(async {
+        let instance = Instance::new(InstanceDescriptor {
+            backends: Backends::PRIMARY,
+            flags: InstanceFlags::default(),
+            backend_options: BackendOptions::default(),
+            display: None,
+            memory_budget_thresholds: MemoryBudgetThresholds::default(),
+        });
+
+        let adapter = match instance
+            .request_adapter(&RequestAdapterOptions {
+                power_preference: PowerPreference::HighPerformance,
+                compatible_surface: None,
+                force_fallback_adapter: false,
+                apply_limit_buckets: false,
+            })
+            .await
+        {
+            Ok(a) => a,
+            Err(_) => {
+                println!("Skipping fluid-score GPU test: No GPU adapter available.");
+                return;
+            }
+        };
+
+        let (device, queue) = match adapter
+            .request_device(&DeviceDescriptor {
+                label: Some("Fluid Score Test Device"),
+                required_features: Features::empty(),
+                required_limits: Limits::default(),
+                memory_hints: MemoryHints::default(),
+                ..Default::default()
+            })
+            .await
+        {
+            Ok(dq) => dq,
+            Err(e) => {
+                println!("Skipping fluid-score GPU test: Failed to request device: {e:?}");
+                return;
+            }
+        };
+
+        let error_caught = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let err_flag = error_caught.clone();
+        device.on_uncaptured_error(std::sync::Arc::new(move |err| {
+            eprintln!("WGPU uncaptured error in fluid-score test: {err:?}");
+            err_flag.store(true, std::sync::atomic::Ordering::SeqCst);
+        }));
+
+        const SHADER_COMMON: &str = include_str!("../src/shaders/_common.wgsl");
+        let compute_src = include_str!("../src/shaders/fluid_score_compute.wgsl")
+            .replace("// INCLUDE: common", SHADER_COMMON);
+        let render_src = include_str!("../src/shaders/vis_fluid_score.wgsl")
+            .replace("// INCLUDE: common", SHADER_COMMON);
+
+        let uniform_buf = device.create_buffer(&BufferDescriptor {
+            label: Some("Fluid Test Audio Uniforms"),
+            size: std::mem::size_of::<engine::AudioUniforms>() as u64,
+            usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+
+        let sim_bytes = (engine::FLUID_SIM_COUNT as u64) * 16;
+        let dye_bytes = (engine::FLUID_DYE_COUNT as u64) * 16;
+        let particle_bytes = (engine::FLUID_PARTICLE_COUNT as u64) * 32;
+        let sparkle_bytes = (engine::FLUID_DYE_COUNT as u64) * 4;
+        let lanes_bytes = (engine::FLUID_SCORE_LANE_COUNT as u64) * 16;
+
+        let params_buf = device.create_buffer(&BufferDescriptor {
+            label: Some("Fluid Test Params"),
+            size: std::mem::size_of::<engine::FluidScoreParams>() as u64,
+            usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let lanes_buf = device.create_buffer(&BufferDescriptor {
+            label: Some("Fluid Test Lanes"),
+            size: lanes_bytes,
+            usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let make_buf = |label: &str, size: u64| {
+            device.create_buffer(&BufferDescriptor {
+                label: Some(label),
+                size,
+                usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            })
+        };
+        let vel_a = make_buf("Fluid Test Vel A", sim_bytes);
+        let vel_b = make_buf("Fluid Test Vel B", sim_bytes);
+        let press_a = make_buf("Fluid Test Press A", sim_bytes);
+        let press_b = make_buf("Fluid Test Press B", sim_bytes);
+        let dye_a = make_buf("Fluid Test Dye A", dye_bytes);
+        let dye_b = make_buf("Fluid Test Dye B", dye_bytes);
+        let particles = make_buf("Fluid Test Particles", particle_bytes);
+        let sparkle_grid = make_buf("Fluid Test Sparkle", sparkle_bytes);
+
+        let bg0_layout = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
+            label: Some("Fluid Test BG0 Layout"),
+            entries: &[
+                BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: ShaderStages::COMPUTE,
+                    ty: BindingType::Buffer {
+                        ty: BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: ShaderStages::COMPUTE,
+                    ty: BindingType::Buffer {
+                        ty: BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: ShaderStages::COMPUTE,
+                    ty: BindingType::Buffer {
+                        ty: BufferBindingType::Storage { read_only: false },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: ShaderStages::COMPUTE,
+                    ty: BindingType::Buffer {
+                        ty: BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                BindGroupLayoutEntry {
+                    binding: 4,
+                    visibility: ShaderStages::COMPUTE,
+                    ty: BindingType::Buffer {
+                        ty: BufferBindingType::Storage { read_only: false },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+            ],
+        });
+        let bg1_layout = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
+            label: Some("Fluid Test BG1 Layout"),
+            entries: &[
+                BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: ShaderStages::COMPUTE,
+                    ty: BindingType::Buffer {
+                        ty: BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: ShaderStages::COMPUTE,
+                    ty: BindingType::Buffer {
+                        ty: BufferBindingType::Storage { read_only: false },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: ShaderStages::COMPUTE,
+                    ty: BindingType::Buffer {
+                        ty: BufferBindingType::Storage { read_only: false },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: ShaderStages::COMPUTE,
+                    ty: BindingType::Buffer {
+                        ty: BufferBindingType::Storage { read_only: false },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+            ],
+        });
+
+        let mk_bg0 = |v_in: &Buffer, v_out: &Buffer, p_in: &Buffer, p_out: &Buffer| {
+            device.create_bind_group(&BindGroupDescriptor {
+                label: None,
+                layout: &bg0_layout,
+                entries: &[
+                    BindGroupEntry {
+                        binding: 0,
+                        resource: params_buf.as_entire_binding(),
+                    },
+                    BindGroupEntry {
+                        binding: 1,
+                        resource: v_in.as_entire_binding(),
+                    },
+                    BindGroupEntry {
+                        binding: 2,
+                        resource: v_out.as_entire_binding(),
+                    },
+                    BindGroupEntry {
+                        binding: 3,
+                        resource: p_in.as_entire_binding(),
+                    },
+                    BindGroupEntry {
+                        binding: 4,
+                        resource: p_out.as_entire_binding(),
+                    },
+                ],
+            })
+        };
+        let bg0_ab = mk_bg0(&vel_a, &vel_b, &press_a, &press_b);
+        let bg0_ba = mk_bg0(&vel_b, &vel_a, &press_b, &press_a);
+        let bg0_proj = mk_bg0(&vel_b, &vel_a, &press_a, &press_b);
+
+        let mk_bg1 = |d_in: &Buffer, d_out: &Buffer| {
+            device.create_bind_group(&BindGroupDescriptor {
+                label: None,
+                layout: &bg1_layout,
+                entries: &[
+                    BindGroupEntry {
+                        binding: 0,
+                        resource: d_in.as_entire_binding(),
+                    },
+                    BindGroupEntry {
+                        binding: 1,
+                        resource: d_out.as_entire_binding(),
+                    },
+                    BindGroupEntry {
+                        binding: 2,
+                        resource: particles.as_entire_binding(),
+                    },
+                    BindGroupEntry {
+                        binding: 3,
+                        resource: sparkle_grid.as_entire_binding(),
+                    },
+                ],
+            })
+        };
+        let bg1_ab = mk_bg1(&dye_a, &dye_b);
+        let bg1_ba = mk_bg1(&dye_b, &dye_a);
+
+        let comp_pl = device.create_pipeline_layout(&PipelineLayoutDescriptor {
+            label: Some("Fluid Test Compute PL"),
+            bind_group_layouts: &[Some(&bg0_layout), Some(&bg1_layout)],
+            immediate_size: 0,
+        });
+        let comp_mod = device.create_shader_module(ShaderModuleDescriptor {
+            label: Some("Fluid Test Compute Shader"),
+            source: ShaderSource::Wgsl(std::borrow::Cow::Borrowed(&compute_src)),
+        });
+        let mk_cp = |entry: &str| {
+            device.create_compute_pipeline(&ComputePipelineDescriptor {
+                label: Some(entry),
+                layout: Some(&comp_pl),
+                module: &comp_mod,
+                entry_point: Some(entry),
+                compilation_options: Default::default(),
+                cache: None,
+            })
+        };
+        let cp_init_sim = mk_cp("cs_init_sim");
+        let cp_init_dye = mk_cp("cs_init_dye");
+        let cp_init_part = mk_cp("cs_init_particles");
+        let cp_advect_vel = mk_cp("cs_advect_vel_forces");
+        let cp_div = mk_cp("cs_divergence");
+        let cp_press_red = mk_cp("cs_pressure_red");
+        let cp_press_black = mk_cp("cs_pressure_black");
+        let cp_proj = mk_cp("cs_project_and_curl");
+        let cp_advect_dye = mk_cp("cs_advect_dye");
+        let cp_particles = mk_cp("cs_step_particles");
+
+        let audio_bgl = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
+            label: None,
+            entries: &[BindGroupLayoutEntry {
+                binding: 0,
+                visibility: ShaderStages::VERTEX | ShaderStages::FRAGMENT,
+                ty: BindingType::Buffer {
+                    ty: BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            }],
+        });
+        let audio_bg = device.create_bind_group(&BindGroupDescriptor {
+            label: None,
+            layout: &audio_bgl,
+            entries: &[BindGroupEntry {
+                binding: 0,
+                resource: uniform_buf.as_entire_binding(),
+            }],
+        });
+
+        let render_bgl = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
+            label: None,
+            entries: &[
+                BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: ShaderStages::FRAGMENT,
+                    ty: BindingType::Buffer {
+                        ty: BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: ShaderStages::FRAGMENT,
+                    ty: BindingType::Buffer {
+                        ty: BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: ShaderStages::FRAGMENT,
+                    ty: BindingType::Buffer {
+                        ty: BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: ShaderStages::FRAGMENT,
+                    ty: BindingType::Buffer {
+                        ty: BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+            ],
+        });
+        let mk_rbg = |d_buf: &Buffer| {
+            device.create_bind_group(&BindGroupDescriptor {
+                label: None,
+                layout: &render_bgl,
+                entries: &[
+                    BindGroupEntry {
+                        binding: 0,
+                        resource: params_buf.as_entire_binding(),
+                    },
+                    BindGroupEntry {
+                        binding: 1,
+                        resource: d_buf.as_entire_binding(),
+                    },
+                    BindGroupEntry {
+                        binding: 2,
+                        resource: sparkle_grid.as_entire_binding(),
+                    },
+                    BindGroupEntry {
+                        binding: 3,
+                        resource: lanes_buf.as_entire_binding(),
+                    },
+                ],
+            })
+        };
+        let render_bg_a = mk_rbg(&dye_a);
+        let render_bg_b = mk_rbg(&dye_b);
+
+        let render_pl = device.create_pipeline_layout(&PipelineLayoutDescriptor {
+            label: Some("Fluid Test Render PL"),
+            bind_group_layouts: &[Some(&audio_bgl), Some(&render_bgl)],
+            immediate_size: 0,
+        });
+        let render_mod = device.create_shader_module(ShaderModuleDescriptor {
+            label: Some("Fluid Test Render Shader"),
+            source: ShaderSource::Wgsl(std::borrow::Cow::Borrowed(&render_src)),
+        });
+        let color_format = TextureFormat::Rgba8UnormSrgb;
+        let render_pipe = device.create_render_pipeline(&RenderPipelineDescriptor {
+            label: Some("Fluid Test Render Pipeline"),
+            layout: Some(&render_pl),
+            vertex: VertexState {
+                module: &render_mod,
+                entry_point: Some("vs_main"),
+                buffers: &[],
+                compilation_options: Default::default(),
+            },
+            fragment: Some(FragmentState {
+                module: &render_mod,
+                entry_point: Some("fs_main"),
+                targets: &[Some(ColorTargetState {
+                    format: color_format,
+                    blend: Some(BlendState::REPLACE),
+                    write_mask: ColorWrites::ALL,
+                })],
+                compilation_options: Default::default(),
+            }),
+            primitive: PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: MultisampleState::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+
+        let dump_dir = std::env::var("FLUID_SCORE_DUMP_DIR").ok();
+        if let Some(dir) = &dump_dir {
+            std::fs::create_dir_all(dir).expect("Failed to create FLUID_SCORE_DUMP_DIR");
+        }
+
+        // Rich multi-row tracker pattern for the tracker lookahead test case
+        let tracker_pattern: Vec<Vec<String>> = vec![(0..64)
+            .map(|r| match r % 8 {
+                0 => "C-3 01 .. ... | E-4 02 .. ... | G-4 02 .. ... | C-5 03 .. ... | E-5 03 .. ... | G-5 03 .. ...".to_string(),
+                2 => "--- .. .. ... | F-4 02 .. ... | A-4 02 .. ... | --- .. .. ... | F-5 03 .. ... | --- .. .. ...".to_string(),
+                4 => "G-2 01 .. ... | D-4 02 .. ... | G-4 02 .. ... | B-4 03 .. ... | D-5 03 .. ... | G-5 03 .. ...".to_string(),
+                6 => "--- .. .. ... | --- .. .. ... | E-4 02 .. ... | C-5 03 .. ... | --- .. .. ... | A-5 03 .. ...".to_string(),
+                _ => "--- .. .. ... | --- .. .. ... | --- .. .. ... | --- .. .. ... | --- .. .. ... | --- .. .. ...".to_string(),
+            })
+            .collect()];
+        let empty_patterns: Vec<Vec<String>> = Vec::new();
+
+        #[derive(Clone, Copy)]
+        enum ModeCase {
+            Spectral,
+            Tracker,
+            Quiet,
+        }
+
+        let cases = [
+            (
+                1280u32,
+                720u32,
+                ModeCase::Spectral,
+                "fluid_score_spectral_16x9.png",
+            ),
+            (
+                1280u32,
+                720u32,
+                ModeCase::Tracker,
+                "fluid_score_tracker_16x9.png",
+            ),
+            (
+                1280u32,
+                720u32,
+                ModeCase::Quiet,
+                "fluid_score_quiet_16x9.png",
+            ),
+            (
+                1680u32,
+                720u32,
+                ModeCase::Spectral,
+                "fluid_score_ultrawide.png",
+            ),
+            (
+                720u32,
+                1280u32,
+                ModeCase::Spectral,
+                "fluid_score_portrait.png",
+            ),
+        ];
+
+        let mut spectral_rgba: Option<Vec<u8>> = None;
+        let mut quiet_rgba: Option<Vec<u8>> = None;
+
+        for (w, h, mode_case, filename) in cases {
+            let aspect = w as f32 / h as f32;
+            let mut sim = engine::FluidScoreSimState::default();
+            let mut dye_ping = true;
+            let mut initialized = false;
+            let frames = match mode_case {
+                ModeCase::Quiet => 60,
+                _ => 180,
+            };
+
+            for frame in 0..frames {
+                let t = frame as f32 / 60.0;
+                let mut spec = [0.0f32; 1024];
+                let mut vus = vec![0.0f32; 8];
+                let is_playing = !matches!(mode_case, ModeCase::Quiet);
+                let (pats, cur_row, trk_ch) = match mode_case {
+                    ModeCase::Spectral => {
+                        // Discrete harmonic note peaks pulsing on staggered musical beats
+                        let beat_kick = ((frame % 24) < 8) as i32 as f32;
+                        let beat_bass = 0.55 + 0.45 * beat_kick;
+                        let beat_mid = 0.45 + 0.55 * (frame as f32 * 0.21).sin().max(0.0);
+                        let beat_lead = 0.40 + 0.60 * (frame as f32 * 0.31 + 1.1).sin().max(0.0);
+                        let beat_air = 0.35 + 0.65 * (frame as f32 * 0.19 + 2.4).cos().max(0.0);
+
+                        // Red bass root (~55-110 Hz)
+                        spec[1..3].fill(86.0 * beat_bass);
+                        // Orange warm fifth (~180-240 Hz)
+                        spec[4..7].fill(78.0 * (0.65 + 0.35 * (frame as f32 * 0.14).sin()));
+                        // Gold/yellow chord third (~440-560 Hz)
+                        spec[11..15].fill(76.0 * beat_mid);
+                        // Emerald green harmonic (~1.1-1.4 kHz)
+                        spec[26..34].fill(72.0 * beat_lead);
+                        // Cyan chime (~3.0-3.8 kHz)
+                        spec[70..88].fill(64.0 * (0.55 + 0.45 * (frame as f32 * 0.27).cos()));
+                        // Cobalt blue shimmer (~6.5-8.5 kHz)
+                        spec[155..195].fill(56.0 * beat_air);
+
+                        vus[0] = 0.85 * beat_bass;
+                        vus[1] = 0.80 * beat_lead;
+                        (&empty_patterns[..], 0, None)
+                    }
+                    ModeCase::Tracker => {
+                        let pulse = 0.78 + 0.22 * (frame as f32 * 0.28).sin();
+                        spec[2..12].fill(70.0 * pulse);
+                        spec[25..90].fill(62.0 * pulse);
+                        spec[140..280].fill(50.0 * pulse);
+                        for v in vus.iter_mut().take(7) {
+                            *v = 0.78 * pulse;
+                        }
+                        (&tracker_pattern[..], (frame / 6) % 64, Some(6))
+                    }
+                    ModeCase::Quiet => (&empty_patterns[..], 0, None),
+                };
+
+                let (fs_params, fs_lanes, substeps) = sim.step(
+                    &spec,
+                    &vus,
+                    pats,
+                    0,
+                    cur_row,
+                    trk_ch,
+                    1.0 / 60.0,
+                    aspect,
+                    is_playing,
+                    t,
+                    initialized,
+                );
+                queue.write_buffer(&params_buf, 0, bytemuck::cast_slice(&[fs_params]));
+                queue.write_buffer(&lanes_buf, 0, bytemuck::cast_slice(&fs_lanes));
+
+                let mut u: engine::AudioUniforms = bytemuck::Zeroable::zeroed();
+                u.mode = 33;
+                u.time = t;
+                u.smooth_time = t;
+                u.aspect_ratio = aspect;
+                queue.write_buffer(&uniform_buf, 0, bytemuck::cast_slice(&[u]));
+
+                let mut enc = device.create_command_encoder(&CommandEncoderDescriptor::default());
+                {
+                    let mut cp = enc.begin_compute_pass(&ComputePassDescriptor::default());
+                    if !initialized {
+                        cp.set_pipeline(&cp_init_sim);
+                        cp.set_bind_group(0, Some(&bg0_ab), &[]);
+                        cp.set_bind_group(1, Some(&bg1_ab), &[]);
+                        cp.dispatch_workgroups(engine::FLUID_SIM_WG_X, engine::FLUID_SIM_WG_Y, 1);
+                        cp.set_bind_group(0, Some(&bg0_ba), &[]);
+                        cp.dispatch_workgroups(engine::FLUID_SIM_WG_X, engine::FLUID_SIM_WG_Y, 1);
+
+                        cp.set_pipeline(&cp_init_dye);
+                        cp.set_bind_group(0, Some(&bg0_ab), &[]);
+                        cp.set_bind_group(1, Some(&bg1_ab), &[]);
+                        cp.dispatch_workgroups(engine::FLUID_DYE_WG_X, engine::FLUID_DYE_WG_Y, 1);
+                        cp.set_bind_group(1, Some(&bg1_ba), &[]);
+                        cp.dispatch_workgroups(engine::FLUID_DYE_WG_X, engine::FLUID_DYE_WG_Y, 1);
+
+                        cp.set_pipeline(&cp_init_part);
+                        cp.set_bind_group(1, Some(&bg1_ab), &[]);
+                        cp.dispatch_workgroups(engine::FLUID_PARTICLE_WG, 1, 1);
+
+                        initialized = true;
+                        dye_ping = true;
+                    }
+                    if is_playing {
+                        for _ in 0..substeps.clamp(1, 2) {
+                            let bg1_cur = if dye_ping { &bg1_ab } else { &bg1_ba };
+                            cp.set_pipeline(&cp_advect_vel);
+                            cp.set_bind_group(0, Some(&bg0_ab), &[]);
+                            cp.set_bind_group(1, Some(bg1_cur), &[]);
+                            cp.dispatch_workgroups(
+                                engine::FLUID_SIM_WG_X,
+                                engine::FLUID_SIM_WG_Y,
+                                1,
+                            );
+
+                            cp.set_pipeline(&cp_div);
+                            cp.set_bind_group(0, Some(&bg0_ba), &[]);
+                            cp.dispatch_workgroups(
+                                engine::FLUID_SIM_WG_X,
+                                engine::FLUID_SIM_WG_Y,
+                                1,
+                            );
+
+                            cp.set_bind_group(0, Some(&bg0_ba), &[]);
+                            for _ in 0..14 {
+                                cp.set_pipeline(&cp_press_red);
+                                cp.dispatch_workgroups(
+                                    engine::FLUID_SIM_WG_X,
+                                    engine::FLUID_SIM_WG_Y,
+                                    1,
+                                );
+                                cp.set_pipeline(&cp_press_black);
+                                cp.dispatch_workgroups(
+                                    engine::FLUID_SIM_WG_X,
+                                    engine::FLUID_SIM_WG_Y,
+                                    1,
+                                );
+                            }
+
+                            cp.set_pipeline(&cp_proj);
+                            cp.set_bind_group(0, Some(&bg0_proj), &[]);
+                            cp.dispatch_workgroups(
+                                engine::FLUID_SIM_WG_X,
+                                engine::FLUID_SIM_WG_Y,
+                                1,
+                            );
+
+                            cp.set_pipeline(&cp_advect_dye);
+                            cp.set_bind_group(0, Some(&bg0_ab), &[]);
+                            cp.set_bind_group(1, Some(bg1_cur), &[]);
+                            cp.dispatch_workgroups(
+                                engine::FLUID_DYE_WG_X,
+                                engine::FLUID_DYE_WG_Y,
+                                1,
+                            );
+
+                            cp.set_pipeline(&cp_particles);
+                            cp.set_bind_group(0, Some(&bg0_ab), &[]);
+                            cp.set_bind_group(1, Some(bg1_cur), &[]);
+                            cp.dispatch_workgroups(engine::FLUID_PARTICLE_WG, 1, 1);
+
+                            dye_ping = !dye_ping;
+                        }
+                    }
+                }
+                queue.submit(Some(enc.finish()));
+            }
+            let _ = device.poll(PollType::Wait {
+                submission_index: None,
+                timeout: None,
+            });
+
+            let color_tex = device.create_texture(&TextureDescriptor {
+                label: Some("Fluid Test Color"),
+                size: Extent3d {
+                    width: w,
+                    height: h,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: TextureDimension::D2,
+                format: color_format,
+                usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC,
+                view_formats: &[],
+            });
+            let color_view = color_tex.create_view(&TextureViewDescriptor::default());
+            let padded_row_bytes = crate::state::align_wgpu_row_bytes((w * 4) as usize) as u32;
+            let readback_buf = device.create_buffer(&BufferDescriptor {
+                label: Some("Fluid Test Readback"),
+                size: (padded_row_bytes * h) as u64,
+                usage: BufferUsages::MAP_READ | BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+
+            let mut enc = device.create_command_encoder(&CommandEncoderDescriptor::default());
+            {
+                let mut rp = enc.begin_render_pass(&RenderPassDescriptor {
+                    label: Some("Fluid Test Render Pass"),
+                    color_attachments: &[Some(RenderPassColorAttachment {
+                        view: &color_view,
+                        resolve_target: None,
+                        ops: Operations {
+                            load: LoadOp::Clear(Color {
+                                r: 1.0,
+                                g: 0.0,
+                                b: 1.0,
+                                a: 1.0,
+                            }),
+                            store: StoreOp::Store,
+                        },
+                        depth_slice: None,
+                    })],
+                    depth_stencil_attachment: None,
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                    multiview_mask: None,
+                });
+                rp.set_pipeline(&render_pipe);
+                rp.set_bind_group(0, &audio_bg, &[]);
+                rp.set_bind_group(1, if dye_ping { &render_bg_a } else { &render_bg_b }, &[]);
+                rp.draw(0..3, 0..1);
+            }
+            enc.copy_texture_to_buffer(
+                TexelCopyTextureInfo {
+                    texture: &color_tex,
+                    mip_level: 0,
+                    origin: Origin3d::ZERO,
+                    aspect: TextureAspect::All,
+                },
+                TexelCopyBufferInfo {
+                    buffer: &readback_buf,
+                    layout: TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(padded_row_bytes),
+                        rows_per_image: Some(h),
+                    },
+                },
+                Extent3d {
+                    width: w,
+                    height: h,
+                    depth_or_array_layers: 1,
+                },
+            );
+            queue.submit(Some(enc.finish()));
+
+            let slice = readback_buf.slice(..);
+            let (tx, rx) = std::sync::mpsc::channel();
+            slice.map_async(MapMode::Read, move |r| tx.send(r).unwrap());
+            let _ = device.poll(PollType::Wait {
+                submission_index: None,
+                timeout: None,
+            });
+            rx.recv().unwrap().unwrap();
+            let mapped = slice.get_mapped_range().unwrap();
+            let mut rgba = Vec::with_capacity((w * h * 4) as usize);
+            for y in 0..h as usize {
+                let row_start = y * padded_row_bytes as usize;
+                rgba.extend_from_slice(&mapped[row_start..row_start + (w * 4) as usize]);
+            }
+            drop(mapped);
+            readback_buf.unmap();
+
+            if let Some(dir) = &dump_dir {
+                let out_path = std::path::Path::new(dir).join(filename);
+                image::save_buffer(&out_path, &rgba, w, h, image::ColorType::Rgba8)
+                    .expect("Failed to save fluid-score snapshot");
+            }
+
+            let surf_py = ((engine::FLUID_SURFACE_Y * h as f32) as usize).clamp(1, h as usize - 2);
+            let mut border_leaks = 0usize;
+            let mut upper_colorful = 0usize;
+            let mut surface_bright = 0usize;
+            let mut lower_glow = 0usize;
+
+            for y in 0..h as usize {
+                for x in 0..w as usize {
+                    let i = (y * w as usize + x) * 4;
+                    let [r, g, b, _] = [rgba[i], rgba[i + 1], rgba[i + 2], rgba[i + 3]];
+                    let max_c = r.max(g).max(b);
+                    let min_c = r.min(g).min(b);
+                    let spread = max_c - min_c;
+                    if (x < 3 || x >= w as usize - 3 || y < 3 || y >= h as usize - 3)
+                        && r > 220
+                        && g < 40
+                        && b > 220
+                    {
+                        border_leaks += 1;
+                    }
+                    if y < surf_py.saturating_sub(12) && max_c > 45 && spread > 28 {
+                        upper_colorful += 1;
+                    }
+                    if y.abs_diff(surf_py) <= 10 && max_c >= 140 {
+                        surface_bright += 1;
+                    }
+                    if y > surf_py + 12 && max_c > 55 && spread > 24 {
+                        lower_glow += 1;
+                    }
+                }
+            }
+
+            println!(
+                "Fluid Score {filename} ({w}x{h}): upper_colorful={upper_colorful}, surface_bright={surface_bright}, lower_glow={lower_glow}, border_leaks={border_leaks}"
+            );
+            assert_eq!(border_leaks, 0, "{filename} must fill 100% edge-to-edge");
+            if !matches!(mode_case, ModeCase::Quiet) {
+                assert!(
+                    upper_colorful > (w as usize * surf_py) / 25,
+                    "{filename} upper chamber must show rising colorful fluid plumes (got {upper_colorful})"
+                );
+                assert!(
+                    surface_bright > w as usize / 6,
+                    "{filename} surface horizon must show bright emitter nodes (got {surface_bright})"
+                );
+                assert!(
+                    lower_glow > (w as usize * (h as usize - surf_py)) / 80,
+                    "{filename} lower music sheet must show glowing splines/rungs (got {lower_glow})"
+                );
+            }
+
+            if filename == "fluid_score_spectral_16x9.png" {
+                spectral_rgba = Some(rgba);
+            } else if filename == "fluid_score_quiet_16x9.png" {
+                quiet_rgba = Some(rgba);
+            }
+        }
+
+        let spec_px = spectral_rgba.expect("spectral frame captured");
+        let quiet_px = quiet_rgba.expect("quiet frame captured");
+        let mean_diff: f64 = spec_px
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(quiet_px.as_chunks::<4>().0.iter())
+            .map(|(a, b)| {
+                ((a[0] as f64 - b[0] as f64).abs()
+                    + (a[1] as f64 - b[1] as f64).abs()
+                    + (a[2] as f64 - b[2] as f64).abs())
+                    / 3.0
+            })
+            .sum::<f64>()
+            / (spec_px.len() / 4) as f64;
+        println!("Fluid Score audio reactivity mean diff (spectral vs quiet): {mean_diff:.3}");
+        assert!(
+            mean_diff > 4.0,
+            "Fluid Score must respond visibly to audio (mean_diff={mean_diff:.3})"
+        );
+        assert!(
+            !error_caught.load(std::sync::atomic::Ordering::SeqCst),
+            "WGPU validation error was triggered during Fluid Score test!"
         );
     });
 }

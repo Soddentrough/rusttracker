@@ -5,12 +5,14 @@ use winit::window::Window;
 
 mod fire;
 mod flip_disc;
+mod fluid_score;
 mod meshes;
 mod splash;
 mod types;
 mod ui_overlay;
 
 pub use flip_disc::*;
+pub use fluid_score::*;
 pub(crate) use meshes::generate_vumeter_rack_mesh;
 pub use meshes::{
     generate_biolum_ocean_mesh, generate_glass_lyrics_mesh, generate_lamp_mesh,
@@ -143,6 +145,40 @@ pub struct VulkanEngine {
     flip_disc_initialized: bool,
     flip_disc_sim: FlipDiscSimState,
     flip_disc_pending_substeps: u32,
+
+    // Harmonic Fluid Score compute & render state (visualizer ID 33)
+    fluid_score_params_buffer: wgpu::Buffer,
+    fluid_score_lanes_buffer: wgpu::Buffer,
+    _fluid_vel_a_buffer: wgpu::Buffer,
+    _fluid_vel_b_buffer: wgpu::Buffer,
+    _fluid_press_a_buffer: wgpu::Buffer,
+    _fluid_press_b_buffer: wgpu::Buffer,
+    _fluid_dye_a_buffer: wgpu::Buffer,
+    _fluid_dye_b_buffer: wgpu::Buffer,
+    _fluid_particles_buffer: wgpu::Buffer,
+    _fluid_sparkle_grid_buffer: wgpu::Buffer,
+    fluid_compute_bg0_ab: wgpu::BindGroup,
+    fluid_compute_bg0_ba: wgpu::BindGroup,
+    fluid_compute_bg0_proj: wgpu::BindGroup,
+    fluid_compute_bg1_ab: wgpu::BindGroup,
+    fluid_compute_bg1_ba: wgpu::BindGroup,
+    fluid_init_sim_pipeline: wgpu::ComputePipeline,
+    fluid_init_dye_pipeline: wgpu::ComputePipeline,
+    fluid_init_particles_pipeline: wgpu::ComputePipeline,
+    fluid_advect_vel_pipeline: wgpu::ComputePipeline,
+    fluid_divergence_pipeline: wgpu::ComputePipeline,
+    fluid_pressure_red_pipeline: wgpu::ComputePipeline,
+    fluid_pressure_black_pipeline: wgpu::ComputePipeline,
+    fluid_project_pipeline: wgpu::ComputePipeline,
+    fluid_advect_dye_pipeline: wgpu::ComputePipeline,
+    fluid_particles_pipeline: wgpu::ComputePipeline,
+    fluid_score_render_pipeline_layout: wgpu::PipelineLayout,
+    fluid_score_render_bg_a: wgpu::BindGroup,
+    fluid_score_render_bg_b: wgpu::BindGroup,
+    fluid_dye_ping: bool,
+    fluid_score_initialized: bool,
+    fluid_score_sim: FluidScoreSimState,
+    fluid_score_pending_substeps: u32,
 
     depth_texture_view: wgpu::TextureView,
 
@@ -713,6 +749,63 @@ impl VulkanEngine {
                 immediate_size: 0,
             });
 
+        let fluid_score_render_bind_group_layout =
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("Fluid Score Render Layout"),
+                entries: &[
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 0,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Uniform,
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 1,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Storage { read_only: true },
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 2,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Storage { read_only: true },
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 3,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Storage { read_only: true },
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
+                ],
+            });
+
+        let fluid_score_render_pipeline_layout =
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("Fluid Score Render Pipeline Layout"),
+                bind_group_layouts: &[
+                    Some(&bind_group_layout),
+                    Some(&fluid_score_render_bind_group_layout),
+                ],
+                immediate_size: 0,
+            });
+
         // Shared shader headers — included at compile time, resolved via simple string replacement.
         // This is the single source of truth for AudioUniforms layout and glyph font.
         const SHADER_COMMON: &str = include_str!("../../../../src/shaders/_common.wgsl");
@@ -746,6 +839,7 @@ impl VulkanEngine {
                 29 => include_str!("../../../../src/shaders/vis_spectrum_canyon.wgsl"),
                 31 => include_str!("../../../../src/shaders/vis_neon_acoustic_room.wgsl"),
                 32 => include_str!("../../../../src/shaders/vis_flip_disc.wgsl"),
+                33 => include_str!("../../../../src/shaders/vis_fluid_score.wgsl"),
                 _ => include_str!("../../../../src/shaders/vis_spectrum.wgsl"),
             }
         };
@@ -2482,6 +2576,338 @@ impl VulkanEngine {
                 cache: pipeline_cache_ref,
             });
 
+        // Harmonic Fluid Score buffers, layouts & compute pipelines (visualizer ID 33)
+        let fluid_sim_bytes = (FLUID_SIM_COUNT as u64) * 16;
+        let fluid_dye_bytes = (FLUID_DYE_COUNT as u64) * 16;
+        let fluid_particle_bytes = (FLUID_PARTICLE_COUNT as u64) * 32;
+        let fluid_sparkle_bytes = (FLUID_DYE_COUNT as u64) * 4;
+        let fluid_lanes_bytes = (FLUID_SCORE_LANE_COUNT as u64) * 16;
+
+        let fluid_score_params_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Fluid Score Params"),
+            size: std::mem::size_of::<FluidScoreParams>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let fluid_score_lanes_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Fluid Score Lanes"),
+            size: fluid_lanes_bytes,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let fluid_vel_a_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Fluid Vel A"),
+            size: fluid_sim_bytes,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let fluid_vel_b_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Fluid Vel B"),
+            size: fluid_sim_bytes,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let fluid_press_a_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Fluid Press A"),
+            size: fluid_sim_bytes,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let fluid_press_b_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Fluid Press B"),
+            size: fluid_sim_bytes,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let fluid_dye_a_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Fluid Dye A"),
+            size: fluid_dye_bytes,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let fluid_dye_b_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Fluid Dye B"),
+            size: fluid_dye_bytes,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let fluid_particles_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Fluid Particles"),
+            size: fluid_particle_bytes,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let fluid_sparkle_grid_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Fluid Sparkle Grid"),
+            size: fluid_sparkle_bytes,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+
+        let fluid_compute_bg0_layout =
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("Fluid Compute BG0 Layout"),
+                entries: &[
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 0,
+                        visibility: wgpu::ShaderStages::COMPUTE,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Uniform,
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 1,
+                        visibility: wgpu::ShaderStages::COMPUTE,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Storage { read_only: true },
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 2,
+                        visibility: wgpu::ShaderStages::COMPUTE,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Storage { read_only: false },
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 3,
+                        visibility: wgpu::ShaderStages::COMPUTE,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Storage { read_only: true },
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 4,
+                        visibility: wgpu::ShaderStages::COMPUTE,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Storage { read_only: false },
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
+                ],
+            });
+
+        let fluid_compute_bg1_layout =
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("Fluid Compute BG1 Layout"),
+                entries: &[
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 0,
+                        visibility: wgpu::ShaderStages::COMPUTE,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Storage { read_only: true },
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 1,
+                        visibility: wgpu::ShaderStages::COMPUTE,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Storage { read_only: false },
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 2,
+                        visibility: wgpu::ShaderStages::COMPUTE,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Storage { read_only: false },
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 3,
+                        visibility: wgpu::ShaderStages::COMPUTE,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Storage { read_only: false },
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
+                ],
+            });
+
+        let make_fluid_bg0 = |label: &str,
+                              v_in: &wgpu::Buffer,
+                              v_out: &wgpu::Buffer,
+                              p_in: &wgpu::Buffer,
+                              p_out: &wgpu::Buffer| {
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some(label),
+                layout: &fluid_compute_bg0_layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: fluid_score_params_buffer.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: v_in.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: v_out.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 3,
+                        resource: p_in.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 4,
+                        resource: p_out.as_entire_binding(),
+                    },
+                ],
+            })
+        };
+
+        let fluid_compute_bg0_ab = make_fluid_bg0(
+            "Fluid Compute BG0 AB",
+            &fluid_vel_a_buffer,
+            &fluid_vel_b_buffer,
+            &fluid_press_a_buffer,
+            &fluid_press_b_buffer,
+        );
+        let fluid_compute_bg0_ba = make_fluid_bg0(
+            "Fluid Compute BG0 BA",
+            &fluid_vel_b_buffer,
+            &fluid_vel_a_buffer,
+            &fluid_press_b_buffer,
+            &fluid_press_a_buffer,
+        );
+        let fluid_compute_bg0_proj = make_fluid_bg0(
+            "Fluid Compute BG0 Proj",
+            &fluid_vel_b_buffer,
+            &fluid_vel_a_buffer,
+            &fluid_press_a_buffer,
+            &fluid_press_b_buffer,
+        );
+
+        let make_fluid_bg1 = |label: &str, d_in: &wgpu::Buffer, d_out: &wgpu::Buffer| {
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some(label),
+                layout: &fluid_compute_bg1_layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: d_in.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: d_out.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: fluid_particles_buffer.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 3,
+                        resource: fluid_sparkle_grid_buffer.as_entire_binding(),
+                    },
+                ],
+            })
+        };
+
+        let fluid_compute_bg1_ab = make_fluid_bg1(
+            "Fluid Compute BG1 AB",
+            &fluid_dye_a_buffer,
+            &fluid_dye_b_buffer,
+        );
+        let fluid_compute_bg1_ba = make_fluid_bg1(
+            "Fluid Compute BG1 BA",
+            &fluid_dye_b_buffer,
+            &fluid_dye_a_buffer,
+        );
+
+        let make_fluid_render_bg = |label: &str, dye_buf: &wgpu::Buffer| {
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some(label),
+                layout: &fluid_score_render_bind_group_layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: fluid_score_params_buffer.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: dye_buf.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: fluid_sparkle_grid_buffer.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 3,
+                        resource: fluid_score_lanes_buffer.as_entire_binding(),
+                    },
+                ],
+            })
+        };
+
+        let fluid_score_render_bg_a =
+            make_fluid_render_bg("Fluid Score Render BG A", &fluid_dye_a_buffer);
+        let fluid_score_render_bg_b =
+            make_fluid_render_bg("Fluid Score Render BG B", &fluid_dye_b_buffer);
+
+        let fluid_compute_source = resolve_shader_includes(include_str!(
+            "../../../../src/shaders/fluid_score_compute.wgsl"
+        ));
+        let fluid_compute_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("Fluid Score Compute Shader"),
+            source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Borrowed(&fluid_compute_source)),
+        });
+        let fluid_compute_pipeline_layout =
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("Fluid Score Compute Pipeline Layout"),
+                bind_group_layouts: &[
+                    Some(&fluid_compute_bg0_layout),
+                    Some(&fluid_compute_bg1_layout),
+                ],
+                immediate_size: 0,
+            });
+        let make_fluid_cp = |label: &str, entry: &str| {
+            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some(label),
+                layout: Some(&fluid_compute_pipeline_layout),
+                module: &fluid_compute_shader,
+                entry_point: Some(entry),
+                compilation_options: Default::default(),
+                cache: pipeline_cache_ref,
+            })
+        };
+        let fluid_init_sim_pipeline = make_fluid_cp("Fluid Init Sim", "cs_init_sim");
+        let fluid_init_dye_pipeline = make_fluid_cp("Fluid Init Dye", "cs_init_dye");
+        let fluid_init_particles_pipeline =
+            make_fluid_cp("Fluid Init Particles", "cs_init_particles");
+        let fluid_advect_vel_pipeline = make_fluid_cp("Fluid Advect Vel", "cs_advect_vel_forces");
+        let fluid_divergence_pipeline = make_fluid_cp("Fluid Divergence", "cs_divergence");
+        let fluid_pressure_red_pipeline = make_fluid_cp("Fluid Pressure Red", "cs_pressure_red");
+        let fluid_pressure_black_pipeline =
+            make_fluid_cp("Fluid Pressure Black", "cs_pressure_black");
+        let fluid_project_pipeline = make_fluid_cp("Fluid Project", "cs_project_and_curl");
+        let fluid_advect_dye_pipeline = make_fluid_cp("Fluid Advect Dye", "cs_advect_dye");
+        let fluid_particles_pipeline = make_fluid_cp("Fluid Particles", "cs_step_particles");
+
         // --- 3D Engine Extensions Init ---
         let mut mesh_registry = std::collections::HashMap::new();
         let mut unique_geometries = std::collections::HashSet::new();
@@ -2818,6 +3244,39 @@ impl VulkanEngine {
             flip_disc_sim: FlipDiscSimState::default(),
             flip_disc_pending_substeps: 0,
 
+            fluid_score_params_buffer,
+            fluid_score_lanes_buffer,
+            _fluid_vel_a_buffer: fluid_vel_a_buffer,
+            _fluid_vel_b_buffer: fluid_vel_b_buffer,
+            _fluid_press_a_buffer: fluid_press_a_buffer,
+            _fluid_press_b_buffer: fluid_press_b_buffer,
+            _fluid_dye_a_buffer: fluid_dye_a_buffer,
+            _fluid_dye_b_buffer: fluid_dye_b_buffer,
+            _fluid_particles_buffer: fluid_particles_buffer,
+            _fluid_sparkle_grid_buffer: fluid_sparkle_grid_buffer,
+            fluid_compute_bg0_ab,
+            fluid_compute_bg0_ba,
+            fluid_compute_bg0_proj,
+            fluid_compute_bg1_ab,
+            fluid_compute_bg1_ba,
+            fluid_init_sim_pipeline,
+            fluid_init_dye_pipeline,
+            fluid_init_particles_pipeline,
+            fluid_advect_vel_pipeline,
+            fluid_divergence_pipeline,
+            fluid_pressure_red_pipeline,
+            fluid_pressure_black_pipeline,
+            fluid_project_pipeline,
+            fluid_advect_dye_pipeline,
+            fluid_particles_pipeline,
+            fluid_score_render_pipeline_layout,
+            fluid_score_render_bg_a,
+            fluid_score_render_bg_b,
+            fluid_dye_ping: true,
+            fluid_score_initialized: false,
+            fluid_score_sim: FluidScoreSimState::default(),
+            fluid_score_pending_substeps: 0,
+
             depth_texture_view,
 
             waveform_history_flat: vec![0.0; 2048 * WAVEFORM_HISTORY_RING_CAP],
@@ -2965,6 +3424,21 @@ impl VulkanEngine {
         } else if vis_def.id == 32 {
             (
                 &self.flip_disc_render_pipeline_layout,
+                Vec::new(),
+                wgpu::PrimitiveState {
+                    topology: wgpu::PrimitiveTopology::TriangleList,
+                    strip_index_format: None,
+                    front_face: wgpu::FrontFace::Ccw,
+                    cull_mode: None,
+                    polygon_mode: wgpu::PolygonMode::Fill,
+                    unclipped_depth: false,
+                    conservative: false,
+                },
+                "vs_main",
+            )
+        } else if vis_def.id == 33 {
+            (
+                &self.fluid_score_render_pipeline_layout,
                 Vec::new(),
                 wgpu::PrimitiveState {
                     topology: wgpu::PrimitiveTopology::TriangleList,
@@ -4069,6 +4543,32 @@ impl VulkanEngine {
                 &self.flip_disc_params_buffer,
                 0,
                 bytemuck::cast_slice(&[fd_params]),
+            );
+        }
+        if vis_def.id == 33 {
+            let (fs_params, fs_lanes, substeps) = self.fluid_score_sim.step(
+                &state.spectrum_data,
+                &state.channel_vus,
+                &state.tracker_patterns_by_order,
+                state.current_tracker_order,
+                state.current_tracker_row,
+                state.tracker_channels,
+                frame_dt,
+                self.last_aspect_ratio,
+                !state.is_paused && !state.track_ended,
+                uniforms.smooth_time,
+                self.fluid_score_initialized,
+            );
+            self.fluid_score_pending_substeps = substeps;
+            self.queue.write_buffer(
+                &self.fluid_score_params_buffer,
+                0,
+                bytemuck::cast_slice(&[fs_params]),
+            );
+            self.queue.write_buffer(
+                &self.fluid_score_lanes_buffer,
+                0,
+                bytemuck::cast_slice(&fs_lanes),
             );
         }
         if vis_def.requires_acoustic_waves {
@@ -5457,6 +5957,78 @@ impl VulkanEngine {
                 }
             }
 
+            if vis_def.id == 33 && (!state.is_paused || !self.fluid_score_initialized) {
+                let mut compute_pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                    label: Some("Harmonic Fluid Score Compute"),
+                    timestamp_writes: take_sim_timestamps(),
+                });
+                if !self.fluid_score_initialized {
+                    compute_pass.set_pipeline(&self.fluid_init_sim_pipeline);
+                    compute_pass.set_bind_group(0, Some(&self.fluid_compute_bg0_ab), &[]);
+                    compute_pass.set_bind_group(1, Some(&self.fluid_compute_bg1_ab), &[]);
+                    compute_pass.dispatch_workgroups(FLUID_SIM_WG_X, FLUID_SIM_WG_Y, 1);
+                    compute_pass.set_bind_group(0, Some(&self.fluid_compute_bg0_ba), &[]);
+                    compute_pass.dispatch_workgroups(FLUID_SIM_WG_X, FLUID_SIM_WG_Y, 1);
+
+                    compute_pass.set_pipeline(&self.fluid_init_dye_pipeline);
+                    compute_pass.set_bind_group(0, Some(&self.fluid_compute_bg0_ab), &[]);
+                    compute_pass.set_bind_group(1, Some(&self.fluid_compute_bg1_ab), &[]);
+                    compute_pass.dispatch_workgroups(FLUID_DYE_WG_X, FLUID_DYE_WG_Y, 1);
+                    compute_pass.set_bind_group(1, Some(&self.fluid_compute_bg1_ba), &[]);
+                    compute_pass.dispatch_workgroups(FLUID_DYE_WG_X, FLUID_DYE_WG_Y, 1);
+
+                    compute_pass.set_pipeline(&self.fluid_init_particles_pipeline);
+                    compute_pass.set_bind_group(1, Some(&self.fluid_compute_bg1_ab), &[]);
+                    compute_pass.dispatch_workgroups(FLUID_PARTICLE_WG, 1, 1);
+
+                    self.fluid_dye_ping = true;
+                    self.fluid_score_initialized = true;
+                }
+                if !state.is_paused {
+                    let substeps = self.fluid_score_pending_substeps.clamp(1, 2);
+                    for _ in 0..substeps {
+                        let bg1_cur = if self.fluid_dye_ping {
+                            &self.fluid_compute_bg1_ab
+                        } else {
+                            &self.fluid_compute_bg1_ba
+                        };
+
+                        compute_pass.set_pipeline(&self.fluid_advect_vel_pipeline);
+                        compute_pass.set_bind_group(0, Some(&self.fluid_compute_bg0_ab), &[]);
+                        compute_pass.set_bind_group(1, Some(bg1_cur), &[]);
+                        compute_pass.dispatch_workgroups(FLUID_SIM_WG_X, FLUID_SIM_WG_Y, 1);
+
+                        compute_pass.set_pipeline(&self.fluid_divergence_pipeline);
+                        compute_pass.set_bind_group(0, Some(&self.fluid_compute_bg0_ba), &[]);
+                        compute_pass.dispatch_workgroups(FLUID_SIM_WG_X, FLUID_SIM_WG_Y, 1);
+
+                        compute_pass.set_bind_group(0, Some(&self.fluid_compute_bg0_ba), &[]);
+                        for _ in 0..14 {
+                            compute_pass.set_pipeline(&self.fluid_pressure_red_pipeline);
+                            compute_pass.dispatch_workgroups(FLUID_SIM_WG_X, FLUID_SIM_WG_Y, 1);
+                            compute_pass.set_pipeline(&self.fluid_pressure_black_pipeline);
+                            compute_pass.dispatch_workgroups(FLUID_SIM_WG_X, FLUID_SIM_WG_Y, 1);
+                        }
+
+                        compute_pass.set_pipeline(&self.fluid_project_pipeline);
+                        compute_pass.set_bind_group(0, Some(&self.fluid_compute_bg0_proj), &[]);
+                        compute_pass.dispatch_workgroups(FLUID_SIM_WG_X, FLUID_SIM_WG_Y, 1);
+
+                        compute_pass.set_pipeline(&self.fluid_advect_dye_pipeline);
+                        compute_pass.set_bind_group(0, Some(&self.fluid_compute_bg0_ab), &[]);
+                        compute_pass.set_bind_group(1, Some(bg1_cur), &[]);
+                        compute_pass.dispatch_workgroups(FLUID_DYE_WG_X, FLUID_DYE_WG_Y, 1);
+
+                        compute_pass.set_pipeline(&self.fluid_particles_pipeline);
+                        compute_pass.set_bind_group(0, Some(&self.fluid_compute_bg0_ab), &[]);
+                        compute_pass.set_bind_group(1, Some(bg1_cur), &[]);
+                        compute_pass.dispatch_workgroups(FLUID_PARTICLE_WG, 1, 1);
+
+                        self.fluid_dye_ping = !self.fluid_dye_ping;
+                    }
+                }
+            }
+
             if vis_def.requires_acoustic_waves && state.room_volume_smoke {
                 let needs_clear = !self.acoustic_wave_initialized;
                 if needs_clear || !state.is_paused {
@@ -5702,6 +6274,13 @@ impl VulkanEngine {
                     render_pass.set_bind_group(0, &self.uniform_bind_group, &[]);
                     if crate::state::VISUALIZERS[mode_idx].id == 32 {
                         render_pass.set_bind_group(1, &self.flip_disc_render_bind_group, &[]);
+                    } else if crate::state::VISUALIZERS[mode_idx].id == 33 {
+                        let fluid_bg = if self.fluid_dye_ping {
+                            &self.fluid_score_render_bg_a
+                        } else {
+                            &self.fluid_score_render_bg_b
+                        };
+                        render_pass.set_bind_group(1, fluid_bg, &[]);
                     }
                     render_pass.draw(0..3, 0..1);
                 }
