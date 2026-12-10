@@ -194,23 +194,24 @@ fn cs_advect_vel_forces(@builtin(global_invocation_id) gid: vec3<u32>) {
     let iy = i32(gid.y);
     let idx = gid.y * SIM_W + gid.x;
 
-    let dt = clamp(params.sim_info.x, 0.004, 0.024);
+    let dt = clamp(params.sim_info.x, 0.004, 0.025);
+    let decay_exp = dt * 60.0;
     let pos = vec2<f32>(f32(gid.x) + 0.5, f32(gid.y) + 0.5);
 
-    // RK2 midpoint semi-Lagrangian advection
+    // RK2 midpoint semi-Lagrangian advection with framerate-independent viscous drag
     let v0 = sample_vel_bilinear(pos);
     let mid = pos - 0.5 * dt * v0;
     let v_mid = sample_vel_bilinear(mid);
-    var v = sample_vel_bilinear(pos - dt * v_mid) * params.fluid_cfg.z;
+    var v = sample_vel_bilinear(pos - dt * v_mid) * pow(params.fluid_cfg.z, decay_exp);
 
     // Gentle buoyancy from ink density; leave still water calm (no global artificial wind)
     let dye_idx = min(gid.y * 2u, DYE_H - 1u) * DYE_W + min(gid.x * 2u, DYE_W - 1u);
     let dye_c = dye_in[dye_idx];
     let density = clamp(dye_c.a, 0.0, 2.0);
     let time_s = params.sim_info.y;
-    v.y += density * params.fluid_cfg.w * 18.0 * dt;
+    v.y += density * params.fluid_cfg.w * 11.0 * dt;
 
-    // Strong shear-driven vorticity confinement rolls ink jets into mushroom vortices & folds
+    // Shear-driven vorticity confinement rolls ink jets into mushroom vortices & folds
     let c_c = vel_in[idx].z;
     let c_l = vel_in[sim_idx(ix - 1, iy)].z;
     let c_r = vel_in[sim_idx(ix + 1, iy)].z;
@@ -220,15 +221,15 @@ fn cs_advect_vel_forces(@builtin(global_invocation_id) gid: vec3<u32>) {
     let grad_len = length(grad);
     if (grad_len > 1e-4) {
         let n = grad / grad_len;
-        var vort_force = vec2<f32>(n.y * c_c, -n.x * c_c) * params.fluid_cfg.x * 40.0;
+        var vort_force = vec2<f32>(n.y * c_c, -n.x * c_c) * params.fluid_cfg.x * 24.0;
         let vf_len = length(vort_force);
-        if (vf_len > 480.0) {
-            vort_force = vort_force * (480.0 / vf_len);
+        if (vf_len > 180.0) {
+            vort_force = vort_force * (180.0 / vf_len);
         }
         v += vort_force * dt;
     }
 
-    // Focused spline-steered surface ink jets (compact footprint preserves dark water channels)
+    // Focused spline-steered surface ink jets (lazy billowing ink-in-water injection)
     if (gid.y < 16u) {
         for (var i = 0u; i < 16u; i = i + 1u) {
             let em = params.emitters[i];
@@ -239,10 +240,10 @@ fn cs_advect_vel_forces(@builtin(global_invocation_id) gid: vec3<u32>) {
                 let dist2 = (dx * dx) / 4.2 + (dy * dy) / 9.0;
                 if (dist2 < 6.5) {
                     let w = exp(-dist2);
-                    let wobble = sin(time_s * 5.4 + f32(i) * 2.7 + pos.y * 0.65) * 44.0;
-                    let jet_x = em.z * 145.0 + wobble * em.y;
-                    let jet_y = 152.0 * (0.25 + em.y * 1.05);
-                    v += vec2<f32>(jet_x, jet_y) * w * dt * 16.0;
+                    let wobble = sin(time_s * 2.8 + f32(i) * 2.7 + pos.y * 0.45) * 20.0;
+                    let jet_x = em.z * 58.0 + wobble * em.y;
+                    let jet_y = 68.0 * (0.20 + em.y * 0.95);
+                    v += vec2<f32>(jet_x, jet_y) * w * dt * 10.0;
                 }
             }
         }
@@ -262,7 +263,7 @@ fn cs_advect_vel_forces(@builtin(global_invocation_id) gid: vec3<u32>) {
         v.y = max(v.y, 0.0);
     }
 
-    vel_out[idx] = safe_vec4(vec4<f32>(v.x, v.y, c_c, length(v)), 280.0);
+    vel_out[idx] = safe_vec4(vec4<f32>(v.x, v.y, c_c, length(v)), 110.0);
 }
 
 @compute @workgroup_size(16, 16, 1)
@@ -369,7 +370,7 @@ fn cs_project_and_curl(@builtin(global_invocation_id) gid: vec3<u32>) {
     let vu_x = vel_in[sim_idx(ix, iy + 1)].x;
     let curl = 0.5 * ((vr_y - vl_y) - (vu_x - vd_x));
 
-    vel_out[idx] = safe_vec4(vec4<f32>(v.x, v.y, curl, length(v)), 280.0);
+    vel_out[idx] = safe_vec4(vec4<f32>(v.x, v.y, curl, length(v)), 110.0);
 }
 
 @compute @workgroup_size(16, 16, 1)
@@ -382,7 +383,8 @@ fn cs_advect_dye(@builtin(global_invocation_id) gid: vec3<u32>) {
     // Clear sparkle accumulation grid for the upcoming cs_step_particles pass
     atomicStore(&sparkle_grid[idx], 0u);
 
-    let dt = clamp(params.sim_info.x, 0.004, 0.024);
+    let dt = clamp(params.sim_info.x, 0.004, 0.025);
+    let decay_exp = dt * 60.0;
     let pos_dye = vec2<f32>(f32(gid.x) + 0.5, f32(gid.y) + 0.5);
     let pos_vel = pos_dye * 0.5;
 
@@ -394,9 +396,9 @@ fn cs_advect_dye(@builtin(global_invocation_id) gid: vec3<u32>) {
 
     var dye = sample_dye_bicubic_clamped(back_dye);
 
-    // Gentle decay (fade smoothly only at the very top exit)
+    // Framerate-independent decay (fade smoothly only at the very top exit)
     let top_fade = select(1.0, 0.94, gid.y > DYE_H - 18u);
-    dye *= params.fluid_cfg.y * top_fade;
+    dye *= pow(params.fluid_cfg.y * top_fade, decay_exp);
 
     // Inject crisp pitch-colored ink at surface emitters (tight nozzles keep dark water pockets between plumes)
     if (gid.y < 18u) {
@@ -410,7 +412,7 @@ fn cs_advect_dye(@builtin(global_invocation_id) gid: vec3<u32>) {
                 if (dist2 < 6.5) {
                     let w = exp(-dist2);
                     let col = pitch_spectrum_color(em.w);
-                    let add_d = em.y * w * 0.42;
+                    let add_d = em.y * w * 0.32 * decay_exp;
                     let new_d = min(dye.a + add_d, 1.65);
                     let cur_col = select(col, dye.rgb / max(dye.a, 1e-4), dye.a > 0.002);
                     let blend_w = clamp(add_d / max(new_d, 1e-4), 0.0, 1.0);
@@ -431,7 +433,8 @@ fn cs_step_particles(@builtin(global_invocation_id) gid: vec3<u32>) {
         return;
     }
 
-    let dt = clamp(params.sim_info.x, 0.004, 0.024);
+    let dt = clamp(params.sim_info.x, 0.004, 0.025);
+    let decay_exp = dt * 60.0;
     let time_s = params.sim_info.y;
     let frame_seed = u32(params.mode_info.w);
     var p = particles[pid];
@@ -453,12 +456,12 @@ fn cs_step_particles(@builtin(global_invocation_id) gid: vec3<u32>) {
 
         let em_idx = h0 % 16u;
         let em = params.emitters[em_idx];
-        if (em.y > 0.05 && r0 < clamp(em.y * 0.14, 0.008, 0.18)) {
+        if (em.y > 0.05 && r0 < clamp(em.y * 0.14 * decay_exp, 0.005, 0.22)) {
             pos = vec2<f32>(
                 clamp(em.x * f32(DYE_W) + (r1 - 0.5) * 10.0, 2.0, f32(DYE_W) - 3.0),
                 1.5 + r2 * 6.0
             );
-            max_life = 2.4 + r1 * 3.0;
+            max_life = 3.2 + r1 * 3.8;
             life = max_life;
             hue = clamp(em.w + (r2 - 0.5) * 0.05, 0.0, 1.0);
             energy = clamp(0.55 + em.y * 0.55, 0.0, 1.3);

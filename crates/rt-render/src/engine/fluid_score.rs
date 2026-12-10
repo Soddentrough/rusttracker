@@ -93,7 +93,6 @@ pub struct FluidScoreSimState {
     spectral_rungs: [RungEvent; FLUID_RUNG_COUNT],
     rung_cursor: usize,
     rung_cooldown: f32,
-    substep_accum: f32,
     scroll_phase: f32,
     frame_seq: u32,
     last_tracker_pos: Option<(i32, i32)>,
@@ -127,7 +126,6 @@ impl Default for FluidScoreSimState {
             spectral_rungs: std::array::from_fn(|_| RungEvent::default()),
             rung_cursor: 0,
             rung_cooldown: 0.0,
-            substep_accum: 0.0,
             scroll_phase: 0.0,
             frame_seq: 0,
             last_tracker_pos: None,
@@ -285,21 +283,14 @@ impl FluidScoreSimState {
         let dt = frame_dt.clamp(0.001, 0.05);
         self.frame_seq = self.frame_seq.wrapping_add(1);
 
-        if is_playing {
-            self.substep_accum = (self.substep_accum + dt * 60.0).min(3.0);
-        } else {
-            self.substep_accum = 0.0;
-        }
         let substeps = if !initialized {
             1
-        } else if is_playing {
-            (self.substep_accum.floor() as u32).clamp(1, 2)
+        } else if is_playing && dt > 0.025 {
+            2
         } else {
             1
         };
-        if is_playing {
-            self.substep_accum = (self.substep_accum - substeps as f32).max(0.0);
-        }
+        let sim_dt = dt / (substeps as f32);
 
         let bands = compute_48_log_bands(spectrum);
         let raw_bass = (band_energy(spectrum, 1, 14) / 60.0).clamp(0.0, 1.2);
@@ -359,7 +350,7 @@ impl FluidScoreSimState {
         self.prev_bands = bands;
 
         let scroll_speed = if is_playing {
-            0.78 + self.overall_env * 0.45
+            0.55 + self.overall_env * 0.25
         } else {
             0.0
         };
@@ -513,9 +504,10 @@ impl FluidScoreSimState {
                 } else {
                     0.0
                 };
-                let alt_sign = if v % 2 == 0 { 0.25 } else { -0.25 };
-                let jet_vx = (spline_slope + self.voices[v].swirl_phase.sin() * 0.35 + alt_sign)
-                    .clamp(-1.2, 1.2);
+                let alt_sign = if v % 2 == 0 { 0.18 } else { -0.18 };
+                let jet_vx =
+                    (spline_slope * 0.70 + self.voices[v].swirl_phase.sin() * 0.28 + alt_sign)
+                        .clamp(-0.9, 0.9);
                 emitters[v] = [surface_x, emit_strength, jet_vx, surface_x];
             }
         } else {
@@ -524,7 +516,7 @@ impl FluidScoreSimState {
             // Advance upward-scrolling chord rungs
             for rung in &mut self.spectral_rungs {
                 if rung.active {
-                    rung.y_progress -= dt * (0.72 + self.overall_env * 0.28);
+                    rung.y_progress -= dt * (0.48 + self.overall_env * 0.18);
                     rung.energy *= (-dt * 0.35).exp();
                     if rung.y_progress < 0.0 || !is_playing {
                         rung.active = false;
@@ -544,8 +536,8 @@ impl FluidScoreSimState {
                 }
                 if active_count >= 2 {
                     let span_start = (self.frame_seq as usize) % (active_count - 1);
-                    let span_width =
-                        1 + ((self.frame_seq as usize / 3) % 4).min(active_count - 1 - span_start);
+                    let max_width = active_count - 1 - span_start;
+                    let span_width = (1 + (self.frame_seq as usize / 3) % 4).min(max_width);
                     let v0 = active_indices[span_start];
                     let v1 = active_indices[span_start + span_width];
                     let x0 = self.voices[v0].cur_x.min(self.voices[v1].cur_x);
@@ -619,11 +611,11 @@ impl FluidScoreSimState {
                     0.0
                 };
                 let spline_slope = (voice.cur_x - steer_x) * 8.0;
-                let alt_sign = if v % 2 == 0 { 0.22 } else { -0.22 };
-                let jet_vx = (spline_slope
-                    + voice.swirl_phase.sin() * (0.32 + emit_strength * 0.32)
+                let alt_sign = if v % 2 == 0 { 0.16 } else { -0.16 };
+                let jet_vx = (spline_slope * 0.70
+                    + voice.swirl_phase.sin() * (0.24 + emit_strength * 0.22)
                     + alt_sign)
-                    .clamp(-1.2, 1.2);
+                    .clamp(-0.9, 0.9);
                 emitters[v] = [voice.cur_x, emit_strength, jet_vx, voice.hue_x];
             }
 
@@ -635,13 +627,13 @@ impl FluidScoreSimState {
         }
 
         let is_silent = !is_playing || self.overall_env < 0.01;
-        let dye_decay = if is_silent { 0.92 } else { 0.9975 };
-        let vel_decay = if is_silent { 0.94 } else { 0.995 };
-        let vorticity = 7.5 + self.bass_env * 3.5;
-        let buoyancy = 2.4 + self.overall_env * 1.2;
+        let dye_decay = if is_silent { 0.92 } else { 0.996 };
+        let vel_decay = if is_silent { 0.94 } else { 0.986 };
+        let vorticity = 4.2 + self.bass_env * 2.0;
+        let buoyancy = 1.4 + self.overall_env * 0.6;
 
         let params = FluidScoreParams {
-            sim_info: [dt, time_s, aspect_ratio.max(0.35), FLUID_SURFACE_Y],
+            sim_info: [sim_dt, time_s, aspect_ratio.max(0.35), FLUID_SURFACE_Y],
             audio_levels: [
                 self.bass_env,
                 self.mid_env,

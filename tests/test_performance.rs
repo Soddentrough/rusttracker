@@ -6821,7 +6821,7 @@ fn test_fluid_score_compute_and_render_verification() {
             let mut initialized = false;
             let frames = match mode_case {
                 ModeCase::Quiet => 60,
-                _ => 180,
+                _ => 240,
             };
 
             for frame in 0..frames {

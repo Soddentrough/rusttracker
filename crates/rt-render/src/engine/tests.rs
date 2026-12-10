@@ -3984,6 +3984,35 @@ fn test_fluid_score_registration_sim_and_shaders() {
         "Silent mode must accelerate dye decay"
     );
 
+    // 5b. Regression test: all 16 voices loud simultaneously across 200 frames + 90 Hz OLED check
+    let mut all_loud_spec = [0.0f32; 1024];
+    all_loud_spec[1..512].fill(95.0);
+    for frame in 0..200 {
+        let dt = if frame % 2 == 0 {
+            1.0 / 90.0
+        } else {
+            1.0 / 60.0
+        };
+        let (p, l, substeps) = sim.step(
+            &all_loud_spec,
+            &[1.0, 1.0],
+            &empty_patterns,
+            0,
+            0,
+            None,
+            dt,
+            16.0 / 10.0,
+            true,
+            2.0 + frame as f32 * dt,
+            true,
+        );
+        assert_eq!(substeps, 1);
+        assert!((p.sim_info[0] - dt).abs() < 1e-6);
+        assert!(p.emitters.iter().flatten().all(|v| v.is_finite()));
+        assert!(p.rungs.iter().flatten().all(|v| v.is_finite()));
+        assert!(l.iter().flatten().all(|v| v.is_finite()));
+    }
+
     // 6. Naga parse + Capabilities::empty() validation for compute and fragment shaders
     const SHADER_COMMON: &str = include_str!("../../../../src/shaders/_common.wgsl");
     for (name, raw_src) in [
