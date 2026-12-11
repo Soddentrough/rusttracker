@@ -21,7 +21,32 @@ pub const FLUID_RUNG_COUNT: usize = 16;
 pub const FLUID_SCORE_LANE_COUNT: usize = FLUID_VOICE_COUNT * FLUID_SCORE_ROWS;
 pub const FLUID_SURFACE_Y: f32 = 0.62;
 
-const SPECTRAL_BANDS: usize = 48;
+const SPECTRAL_BANDS: usize = FLUID_VOICE_COUNT;
+
+/// 16 strictly non-overlapping perceptual FFT bin ranges from sub-bass (`(1, 3)`) to air (`(410, 512)`).
+const BAND_BINS: [(usize, usize); FLUID_VOICE_COUNT] = [
+    (1, 3),     // 0: Sub-bass
+    (3, 5),     // 1: Deep kick
+    (5, 8),     // 2: Bass punch
+    (8, 12),    // 3: Warm bass
+    (12, 17),   // 4: Low-mid root
+    (17, 24),   // 5: Vocal body
+    (24, 34),   // 6: Mid warmth
+    (34, 47),   // 7: Mid presence
+    (47, 65),   // 8: Upper-mid lead
+    (65, 90),   // 9: Vocal clarity
+    (90, 124),  // 10: Harmonic bite
+    (124, 170), // 11: Presence
+    (170, 230), // 12: Brilliance low
+    (230, 310), // 13: Brilliance high
+    (310, 410), // 14: Air low
+    (410, 512), // 15: Air sparkle
+];
+
+/// Center-out interleaving across the 16 horizontal lanes (`v = 0..15`, left -> right):
+/// center lanes (`v = 7, 8`) carry sub-bass/kick, radiating symmetrically outward to high air on wings.
+const VOICE_TO_BAND: [usize; FLUID_VOICE_COUNT] =
+    [14, 12, 10, 8, 6, 4, 2, 0, 1, 3, 5, 7, 9, 11, 13, 15];
 
 #[repr(C)]
 #[derive(Copy, Clone, Debug, bytemuck::Pod, bytemuck::Zeroable)]
@@ -140,10 +165,10 @@ impl Default for FluidScoreSimState {
     }
 }
 
-/// Maps a MIDI note number (`24..=108`) linearly across the horizontal pitch spectrum `[0.06, 0.94]`.
+/// Maps a MIDI note number (`24..=96`, standard tracker octaves `C-2..C-8`) across `[0.06, 0.94]`.
 #[inline]
 pub fn midi_to_x(midi: u8) -> f32 {
-    let t = ((midi as f32) - 24.0) / (108.0 - 24.0);
+    let t = ((midi as f32) - 24.0) / (96.0 - 24.0);
     0.06 + t.clamp(0.0, 1.0) * 0.88
 }
 
@@ -215,24 +240,55 @@ fn band_energy(spectrum: &[f32], start: usize, end_exclusive: usize) -> f32 {
     peak * 0.55 + avg * 0.45
 }
 
-fn compute_48_log_bands(spectrum: &[f32]) -> [f32; SPECTRAL_BANDS] {
-    let mut out = [0.0f32; SPECTRAL_BANDS];
+fn compute_16_perceptual_bands(spectrum: &[f32]) -> ([f32; SPECTRAL_BANDS], [f32; SPECTRAL_BANDS]) {
+    let mut energies = [0.0f32; SPECTRAL_BANDS];
+    let mut tilts = [0.0f32; SPECTRAL_BANDS];
     if spectrum.len() < 2 {
-        return out;
+        return (energies, tilts);
     }
-    let max_bin = (spectrum.len() - 1).min(512) as f32;
-    for (i, slot) in out.iter_mut().enumerate() {
-        let f0 = i as f32 / SPECTRAL_BANDS as f32;
-        let f1 = (i + 1) as f32 / SPECTRAL_BANDS as f32;
-        let b0 = (1.0 * max_bin.powf(f0)).floor() as usize;
-        let b1 = ((1.0 * max_bin.powf(f1)).ceil() as usize).max(b0 + 1);
-        let raw = band_energy(spectrum, b0, b1) / 52.0;
-        // High-frequency perceptual tilt so cyan/blue treble voices match red/orange bass plumes
-        let tilt = 1.0 + 1.15 * (i as f32 / (SPECTRAL_BANDS - 1) as f32);
-        let compressed = 1.0 - (-(raw * tilt).max(0.0) * 1.55).exp();
-        *slot = compressed.clamp(0.0, 1.0);
+    for (i, &(b0, b1)) in BAND_BINS.iter().enumerate() {
+        let raw = band_energy(spectrum, b0, b1) / 50.0;
+        let tilt = 1.0 + 0.28 * (i as f32 / (SPECTRAL_BANDS - 1) as f32);
+        let compressed = 1.0 - (-(raw * tilt).max(0.0) * 1.45).exp();
+        energies[i] = compressed.clamp(0.0, 1.0);
+
+        // Intra-band centroid offset (-1..+1) from lower vs upper half of this band's bins
+        let mid = (b0 + b1) / 2;
+        let lo_e = band_energy(spectrum, b0, mid.max(b0 + 1));
+        let hi_e = band_energy(spectrum, mid, b1);
+        tilts[i] = ((hi_e - lo_e) / (hi_e + lo_e + 1e-3)).clamp(-1.0, 1.0);
     }
-    out
+    (energies, tilts)
+}
+
+/// Samples `channel_vus` along the symmetric RustTracker surround display order (`frac` in `0.0..=1.0`).
+/// Center channels (`C/LFE`) sit at `0.5`, flanked symmetrically by `L/R`, `Ls/Rs`, `Lrs/Rrs`, etc.
+fn sample_spatial_vu(channel_vus: &[f32], frac: f32) -> f32 {
+    let ch_len = channel_vus.len();
+    if ch_len == 0 {
+        return 0.0;
+    }
+    if ch_len == 1 {
+        return channel_vus[0].clamp(0.0, 1.0);
+    }
+    let display_order: &[usize] = match ch_len {
+        6 => &[4, 0, 2, 3, 1, 5],
+        8 => &[6, 4, 0, 2, 3, 1, 5, 7],
+        12 => &[10, 8, 4, 0, 2, 3, 1, 5, 9, 11, 6, 7],
+        16 => &[14, 12, 10, 8, 6, 4, 0, 2, 3, 1, 5, 7, 9, 11, 13, 15],
+        _ => &[0, 1],
+    };
+    let order_len = display_order.len().min(ch_len);
+    if order_len <= 1 {
+        return channel_vus[0].clamp(0.0, 1.0);
+    }
+    let pos = frac.clamp(0.0, 1.0) * (order_len - 1) as f32;
+    let idx0 = (pos.floor() as usize).min(order_len - 1);
+    let idx1 = (pos.ceil() as usize).min(order_len - 1);
+    let blend = pos - idx0 as f32;
+    let v0 = channel_vus.get(display_order[idx0]).copied().unwrap_or(0.0);
+    let v1 = channel_vus.get(display_order[idx1]).copied().unwrap_or(v0);
+    (v0 * (1.0 - blend) + v1 * blend).clamp(0.0, 1.0)
 }
 
 fn resolve_future_tracker_row(
@@ -292,7 +348,7 @@ impl FluidScoreSimState {
         };
         let sim_dt = dt / (substeps as f32);
 
-        let bands = compute_48_log_bands(spectrum);
+        let (bands, band_tilts) = compute_16_perceptual_bands(spectrum);
         let raw_bass = (band_energy(spectrum, 1, 14) / 60.0).clamp(0.0, 1.2);
         let raw_mids = (band_energy(spectrum, 14, 96) / 48.0).clamp(0.0, 1.2);
         let raw_treble = (band_energy(spectrum, 96, 360) / 34.0).clamp(0.0, 1.2);
@@ -310,24 +366,25 @@ impl FluidScoreSimState {
         track_env(&mut self.treble_env, raw_treble * active_scale);
         track_env(&mut self.overall_env, raw_overall * active_scale);
 
-        // Update 16 polyphonic spectral voices & onset flux
+        let max_vu = channel_vus.iter().copied().fold(0.0f32, f32::max);
+        let use_spatial = max_vu > 0.01 && tracker_channels.is_none();
+
+        // Update 16 center-out spectral voices & onset flux
         for (v, voice) in self.voices.iter_mut().enumerate() {
-            let b_start = v * 3;
-            let mut sum_e = 0.0f32;
-            let mut sum_weighted_x = 0.0f32;
-            let mut max_flux = 0.0f32;
+            let b = VOICE_TO_BAND[v];
+            let band_e = if is_playing { bands[b] } else { 0.0 };
+            let flux = (band_e - self.prev_bands[b]).max(0.0);
 
-            for b in b_start..(b_start + 3) {
-                let e = if is_playing { bands[b] } else { 0.0 };
-                let flux = (e - self.prev_bands[b]).max(0.0);
-                max_flux = max_flux.max(flux);
-                let band_x = 0.06 + ((b as f32 + 0.5) / SPECTRAL_BANDS as f32) * 0.88;
-                sum_e += e;
-                sum_weighted_x += band_x * (e + 0.04);
-            }
+            let frac = v as f32 / (FLUID_VOICE_COUNT - 1) as f32;
+            let spatial_mod = if use_spatial {
+                0.42 + 0.78 * sample_spatial_vu(channel_vus, frac)
+            } else {
+                1.0
+            };
+            let zone_e = (band_e * spatial_mod).clamp(0.0, 1.0);
 
-            let zone_e = (sum_e / 3.0).clamp(0.0, 1.0);
-            let target_x = (sum_weighted_x / (sum_e + 0.12)).clamp(0.05, 0.95);
+            let centroid_shift = band_tilts[b] * 0.018 * zone_e;
+            let target_x = (voice.anchor_x + centroid_shift).clamp(0.05, 0.95);
             let glide_k = 1.0 - (-dt * 12.0).exp();
             voice.cur_x += (target_x - voice.cur_x) * glide_k;
             voice.hue_x = voice.cur_x;
@@ -339,8 +396,8 @@ impl FluidScoreSimState {
             };
             voice.env += (zone_e - voice.env) * env_k;
 
-            if max_flux > 0.075 {
-                voice.onset = (voice.onset + max_flux * 2.1).min(1.0);
+            if flux > 0.065 {
+                voice.onset = (voice.onset + flux * 2.0).min(1.0);
             } else {
                 voice.onset *= (-dt * 6.0).exp();
             }
@@ -559,7 +616,7 @@ impl FluidScoreSimState {
                 }
             }
 
-            // Populate 16 voice spline lanes with sparse contrastive prominence so ink plumes stay distinct
+            // Populate 16 center-out voice spline lanes with balanced prominence
             for v in 0..FLUID_VOICE_COUNT {
                 let voice = &self.voices[v];
                 let left_e = if v > 0 { self.voices[v - 1].env } else { 0.0 };
@@ -568,12 +625,13 @@ impl FluidScoreSimState {
                 } else {
                     0.0
                 };
-                let local_bg = (left_e + right_e) * 0.38;
-                let prominence = (voice.env - local_bg * 0.72).max(0.0);
+                let local_bg = (left_e + right_e) * 0.35;
+                let prominence = (voice.env - local_bg * 0.55).max(0.0);
                 let active_gate = ((voice.env - 0.14) / 0.28).clamp(0.0, 1.0);
+                let energy_mix = voice.env * 0.58 + prominence * 0.62;
 
                 let base_e = if is_playing {
-                    ((prominence * 0.95 + voice.onset * 0.65) * active_gate).clamp(0.0, 1.0)
+                    ((energy_mix * 0.92 + voice.onset * 0.65) * active_gate).clamp(0.0, 1.0)
                 } else {
                     0.0
                 };
@@ -606,15 +664,19 @@ impl FluidScoreSimState {
                 }
 
                 let emit_strength = if is_playing {
-                    ((prominence * 0.95 + voice.onset * 1.15) * active_gate).clamp(0.0, 1.45)
+                    ((energy_mix * 0.85 + voice.onset * 1.10) * active_gate).clamp(0.0, 1.45)
                 } else {
                     0.0
                 };
                 let spline_slope = (voice.cur_x - steer_x) * 8.0;
-                let alt_sign = if v % 2 == 0 { 0.16 } else { -0.16 };
+                let center_out = if v < FLUID_VOICE_COUNT / 2 {
+                    -0.18
+                } else {
+                    0.18
+                };
                 let jet_vx = (spline_slope * 0.70
-                    + voice.swirl_phase.sin() * (0.24 + emit_strength * 0.22)
-                    + alt_sign)
+                    + voice.swirl_phase.sin() * (0.20 + emit_strength * 0.18)
+                    + center_out)
                     .clamp(-0.9, 0.9);
                 emitters[v] = [voice.cur_x, emit_strength, jet_vx, voice.hue_x];
             }

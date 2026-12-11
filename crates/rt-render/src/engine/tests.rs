@@ -4013,6 +4013,64 @@ fn test_fluid_score_registration_sim_and_shaders() {
         assert!(l.iter().flatten().all(|v| v.is_finite()));
     }
 
+    // 5c. Center-out frequency & 7.1 spatial weighting balance (no right-side skew)
+    let mut sym_sim = FluidScoreSimState::default();
+    let mut center_spec = [0.0f32; 1024];
+    center_spec[1..60].fill(70.0);
+    center_spec[60..220].fill(38.0);
+    let vu_71 = [0.65, 0.55, 0.60, 0.50, 0.08, 0.05, 0.20, 0.10];
+    let mut center_p = bytemuck::Zeroable::zeroed();
+    for f in 0..24 {
+        let (p, _, _) = sym_sim.step(
+            &center_spec,
+            &vu_71,
+            &empty_patterns,
+            0,
+            0,
+            None,
+            1.0 / 60.0,
+            9.0 / 16.0,
+            true,
+            f as f32 / 60.0,
+            f > 0,
+        );
+        center_p = p;
+    }
+    let center_sum: f32 = center_p.emitters[4..12].iter().map(|e| e[1]).sum();
+    let right_wing_sum: f32 = center_p.emitters[12..16].iter().map(|e| e[1]).sum();
+    assert!(
+        center_sum > right_wing_sum * 1.4,
+        "Center-focused 7.1 mix must anchor activity in the center (center={center_sum:.3}, right_wing={right_wing_sum:.3})"
+    );
+
+    let mut flat_sim = FluidScoreSimState::default();
+    let mut flat_spec = [0.0f32; 1024];
+    flat_spec[1..512].fill(65.0);
+    let mut flat_p = bytemuck::Zeroable::zeroed();
+    for f in 0..24 {
+        let (p, _, _) = flat_sim.step(
+            &flat_spec,
+            &[0.8, 0.8],
+            &empty_patterns,
+            0,
+            0,
+            None,
+            1.0 / 60.0,
+            16.0 / 9.0,
+            true,
+            f as f32 / 60.0,
+            f > 0,
+        );
+        flat_p = p;
+    }
+    let left_sum: f32 = flat_p.emitters[0..8].iter().map(|e| e[1]).sum();
+    let right_sum: f32 = flat_p.emitters[8..16].iter().map(|e| e[1]).sum();
+    let ratio = left_sum / right_sum.max(1e-4);
+    assert!(
+        (0.7..=1.4).contains(&ratio),
+        "Balanced broadband input must stay horizontally balanced (left={left_sum:.3}, right={right_sum:.3}, ratio={ratio:.3})"
+    );
+
     // 6. Naga parse + Capabilities::empty() validation for compute and fragment shaders
     const SHADER_COMMON: &str = include_str!("../../../../src/shaders/_common.wgsl");
     for (name, raw_src) in [

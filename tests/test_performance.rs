@@ -6827,7 +6827,7 @@ fn test_fluid_score_compute_and_render_verification() {
             for frame in 0..frames {
                 let t = frame as f32 / 60.0;
                 let mut spec = [0.0f32; 1024];
-                let mut vus = vec![0.0f32; 8];
+                let vus: Vec<f32>;
                 let is_playing = !matches!(mode_case, ModeCase::Quiet);
                 let (pats, cur_row, trk_ch) = match mode_case {
                     ModeCase::Spectral => {
@@ -6838,21 +6838,33 @@ fn test_fluid_score_compute_and_render_verification() {
                         let beat_lead = 0.40 + 0.60 * (frame as f32 * 0.31 + 1.1).sin().max(0.0);
                         let beat_air = 0.35 + 0.65 * (frame as f32 * 0.19 + 2.4).cos().max(0.0);
 
-                        // Red bass root (~55-110 Hz)
-                        spec[1..3].fill(86.0 * beat_bass);
-                        // Orange warm fifth (~180-240 Hz)
-                        spec[4..7].fill(78.0 * (0.65 + 0.35 * (frame as f32 * 0.14).sin()));
-                        // Gold/yellow chord third (~440-560 Hz)
-                        spec[11..15].fill(76.0 * beat_mid);
-                        // Emerald green harmonic (~1.1-1.4 kHz)
-                        spec[26..34].fill(72.0 * beat_lead);
-                        // Cyan chime (~3.0-3.8 kHz)
-                        spec[70..88].fill(64.0 * (0.55 + 0.45 * (frame as f32 * 0.27).cos()));
-                        // Cobalt blue shimmer (~6.5-8.5 kHz)
-                        spec[155..195].fill(56.0 * beat_air);
+                        // Sub-bass & kick (centers into v=7,8)
+                        spec[1..5].fill(86.0 * beat_bass);
+                        // Warm bass & low-mid root (v=5,6,9,10)
+                        spec[5..17].fill(78.0 * (0.65 + 0.35 * (frame as f32 * 0.14).sin()));
+                        // Mid presence & vocal clarity (v=3,4,11,12)
+                        spec[24..65].fill(74.0 * beat_mid);
+                        // Harmonic bite & brilliance (v=1,2,13,14)
+                        spec[90..230].fill(64.0 * beat_lead);
+                        // Air shimmer (outer wings v=0,15)
+                        spec[310..480].fill(54.0 * beat_air);
 
-                        vus[0] = 0.85 * beat_bass;
-                        vus[1] = 0.80 * beat_lead;
+                        if h > w {
+                            // 7.1 center-active surround mix (L, R, C, LFE, Ls, Rs, Lrs, Rrs)
+                            let p_mod = 0.85 + 0.15 * beat_kick;
+                            vus = vec![
+                                0.75 * p_mod,
+                                0.65 * p_mod,
+                                0.70 * p_mod,
+                                0.60 * beat_bass,
+                                0.10,
+                                0.08,
+                                0.25,
+                                0.12,
+                            ];
+                        } else {
+                            vus = vec![0.85 * beat_bass, 0.80 * beat_lead];
+                        }
                         (&empty_patterns[..], 0, None)
                     }
                     ModeCase::Tracker => {
@@ -6860,12 +6872,13 @@ fn test_fluid_score_compute_and_render_verification() {
                         spec[2..12].fill(70.0 * pulse);
                         spec[25..90].fill(62.0 * pulse);
                         spec[140..280].fill(50.0 * pulse);
-                        for v in vus.iter_mut().take(7) {
-                            *v = 0.78 * pulse;
-                        }
+                        vus = vec![0.78 * pulse; 8];
                         (&tracker_pattern[..], (frame / 6) % 64, Some(6))
                     }
-                    ModeCase::Quiet => (&empty_patterns[..], 0, None),
+                    ModeCase::Quiet => {
+                        vus = vec![0.0; 2];
+                        (&empty_patterns[..], 0, None)
+                    }
                 };
 
                 let (fs_params, fs_lanes, substeps) = sim.step(
