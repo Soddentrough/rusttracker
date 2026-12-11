@@ -317,7 +317,7 @@ pub fn start_audio_thread(
                 .filter(|d| {
                     d.description().is_ok_and(|desc| {
                         is_usable_cpal_device_for_mode(&desc, true)
-                            && is_relevant_audio_device(&format_cpal_device_name(&desc))
+                            && is_relevant_cpal_device(&desc)
                     })
                 })
                 .collect();
@@ -559,8 +559,7 @@ pub fn start_audio_thread(
             let is_relevant = default_dev
                 .description()
                 .map(|desc| {
-                    is_usable_cpal_device_for_mode(&desc, false)
-                        && is_relevant_audio_device(&format_cpal_device_name(&desc))
+                    is_usable_cpal_device_for_mode(&desc, false) && is_relevant_cpal_device(&desc)
                 })
                 .unwrap_or(true);
             if is_relevant {
@@ -573,7 +572,7 @@ pub fn start_audio_thread(
                     .description()
                     .map(|desc| {
                         is_usable_cpal_device_for_mode(&desc, false)
-                            && is_relevant_audio_device(&format_cpal_device_name(&desc))
+                            && is_relevant_cpal_device(&desc)
                     })
                     .unwrap_or(true);
                 if is_relevant {

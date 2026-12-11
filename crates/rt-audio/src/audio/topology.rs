@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 pub use crate::devices::{
     SYSTEM_DEFAULT_AUDIO_DEVICE, format_cpal_device_name, get_available_audio_devices,
     get_default_audio_device_name, is_default_audio_device_selection, is_relevant_audio_device,
-    is_usable_cpal_device_for_mode,
+    is_relevant_audio_device_with_driver, is_relevant_cpal_device, is_usable_cpal_device_for_mode,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]

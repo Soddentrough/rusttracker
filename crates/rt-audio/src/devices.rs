@@ -3,7 +3,7 @@ pub use rt_core::state::{SYSTEM_DEFAULT_AUDIO_DEVICE, get_default_audio_device_n
 
 pub fn is_relevant_audio_device(name: &str) -> bool {
     let name_lower = name.to_lowercase();
-    if name_lower == "null" {
+    if name_lower == "null" || name_lower.contains("discard all samples") {
         return false;
     }
     #[cfg(target_os = "linux")]
@@ -96,6 +96,15 @@ pub fn is_usable_cpal_device_for_mode(desc: &cpal::DeviceDescription, mic: bool)
     }
 }
 
+pub fn is_relevant_audio_device_with_driver(name: &str, driver: Option<&str>) -> bool {
+    is_relevant_audio_device(name) && driver.is_none_or(is_relevant_audio_device)
+}
+
+pub fn is_relevant_cpal_device(desc: &cpal::DeviceDescription) -> bool {
+    let name = format_cpal_device_name(desc);
+    is_relevant_audio_device_with_driver(&name, desc.driver())
+}
+
 pub fn get_available_audio_devices(mic: bool) -> Vec<String> {
     let host = cpal::default_host();
     let devices = if mic {
@@ -112,7 +121,7 @@ pub fn get_available_audio_devices(mic: bool) -> Vec<String> {
                     continue;
                 }
                 let name = format_cpal_device_name(&desc);
-                if is_relevant_audio_device(&name)
+                if is_relevant_cpal_device(&desc)
                     && !is_default_audio_device_selection(Some(&name))
                     && !names.contains(&name)
                 {
@@ -133,6 +142,7 @@ mod tests {
         for rejected in [
             "null",
             "NULL",
+            "Discard all samples (playback) or generate zero samples (capture)",
             "dmix:CARD=PCH,DEV=0",
             "dsnoop:CARD=PCH",
             "adsp_virtual",
@@ -149,6 +159,28 @@ mod tests {
                 "Expected virtual/helper device '{rejected}' to be filtered out"
             );
         }
+
+        assert!(!is_relevant_audio_device_with_driver(
+            "Default Audio Device",
+            Some("null")
+        ));
+        assert!(!is_relevant_audio_device_with_driver(
+            "ALC1220-VB-DT, USB Audio",
+            Some("dmix:CARD=ALC1220VBDT,DEV=0")
+        ));
+        #[cfg(target_os = "linux")]
+        assert!(!is_relevant_audio_device_with_driver(
+            "ALC1220-VB-DT, USB Audio",
+            Some("surround51:CARD=ALC1220VBDT,DEV=0")
+        ));
+        assert!(is_relevant_audio_device_with_driver(
+            "ALC1220-VB-DT, USB Audio",
+            Some("front:CARD=ALC1220VBDT,DEV=0")
+        ));
+        assert!(is_relevant_audio_device_with_driver(
+            "PipeWire Sound Server",
+            Some("pipewire")
+        ));
 
         #[cfg(target_os = "linux")]
         for surround in ["surround40", "surround51", "surround71"] {
