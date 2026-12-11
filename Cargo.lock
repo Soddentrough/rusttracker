@@ -3900,7 +3900,7 @@ dependencies = [
 
 [[package]]
 name = "rt-audio"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "anyhow",
  "audioadapter-buffers",
@@ -3921,7 +3921,7 @@ dependencies = [
 
 [[package]]
 name = "rt-core"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "crossbeam-channel",
  "directories",
@@ -3929,7 +3929,7 @@ dependencies = [
 
 [[package]]
 name = "rt-decode"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "anyhow",
  "cc",
@@ -3941,7 +3941,7 @@ dependencies = [
 
 [[package]]
 name = "rt-render"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "bytemuck",
  "directories",
@@ -3960,7 +3960,7 @@ dependencies = [
 
 [[package]]
 name = "rt-tools"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "ffmpeg-next",
  "image",
@@ -3970,7 +3970,7 @@ dependencies = [
 
 [[package]]
 name = "rt-tui"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "crossterm",
  "ratatui",
@@ -4098,7 +4098,7 @@ dependencies = [
 
 [[package]]
 name = "rusttracker"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "android-activity",
  "anyhow",
