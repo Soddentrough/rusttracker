@@ -648,26 +648,52 @@ mod tests {
 
     #[test]
     fn test_sidecar_discovery_case_suffix_and_lyrics_subdir() {
+        let assert_found_same_file =
+            |found: Option<PathBuf>, expected: &std::path::Path, expected_text: &str| {
+                let found = found.expect("Expected sidecar lyrics file to be discovered");
+                let found_canon = fs::canonicalize(&found).unwrap_or_else(|_| found.clone());
+                let expected_canon =
+                    fs::canonicalize(expected).unwrap_or_else(|_| expected.to_path_buf());
+                assert_eq!(found_canon.parent(), expected_canon.parent());
+                let found_name = found_canon
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or_default();
+                let expected_name = expected_canon
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or_default();
+                assert!(
+                    found_name.eq_ignore_ascii_case(expected_name),
+                    "Expected filename matching '{expected_name}', got '{found_name}'"
+                );
+                assert_eq!(fs::read_to_string(&found).unwrap(), expected_text);
+            };
+
         let temp_dir = TempTestDir::new("subdirs");
 
         // 1. Uppercase .LRC
         let song_upper = temp_dir.path().join("UpperTrack.mp3");
         let lrc_upper = temp_dir.path().join("UpperTrack.LRC");
         fs::write(&song_upper, b"x").unwrap();
-        fs::write(&lrc_upper, "[00:01.00]Upper ext\n").unwrap();
-        assert_eq!(
+        let upper_text = "[00:01.00]Upper ext\n";
+        fs::write(&lrc_upper, upper_text).unwrap();
+        assert_found_same_file(
             find_sidecar_lrc_path(&song_upper.to_string_lossy()),
-            Some(lrc_upper)
+            &lrc_upper,
+            upper_text,
         );
 
         // 2. <filename>.flac.lrc
         let song_full = temp_dir.path().join("FullExt.flac");
         let lrc_full = temp_dir.path().join("FullExt.flac.lrc");
         fs::write(&song_full, b"x").unwrap();
-        fs::write(&lrc_full, "[00:01.00]Full ext\n").unwrap();
-        assert_eq!(
+        let full_text = "[00:01.00]Full ext\n";
+        fs::write(&lrc_full, full_text).unwrap();
+        assert_found_same_file(
             find_sidecar_lrc_path(&song_full.to_string_lossy()),
-            Some(lrc_full)
+            &lrc_full,
+            full_text,
         );
 
         // 3. lyrics/<stem>.lrc subdirectory
@@ -676,10 +702,12 @@ mod tests {
         fs::create_dir_all(&lyrics_dir).unwrap();
         let lrc_sub = lyrics_dir.join("SubTrack.lrc");
         fs::write(&song_sub, b"x").unwrap();
-        fs::write(&lrc_sub, "[00:01.00]Subdir lyric\n").unwrap();
-        assert_eq!(
+        let sub_text = "[00:01.00]Subdir lyric\n";
+        fs::write(&lrc_sub, sub_text).unwrap();
+        assert_found_same_file(
             find_sidecar_lrc_path(&song_sub.to_string_lossy()),
-            Some(lrc_sub)
+            &lrc_sub,
+            sub_text,
         );
     }
 
