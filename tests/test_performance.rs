@@ -290,16 +290,28 @@ async fn run_perf_test() {
     let biolum_render_bind_group_layout =
         device.create_bind_group_layout(&BindGroupLayoutDescriptor {
             label: Some("Biolum Render Layout"),
-            entries: &[BindGroupLayoutEntry {
-                binding: 0,
-                visibility: ShaderStages::VERTEX | ShaderStages::FRAGMENT,
-                ty: BindingType::Buffer {
-                    ty: BufferBindingType::Storage { read_only: true },
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
+            entries: &[
+                BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: ShaderStages::VERTEX | ShaderStages::FRAGMENT,
+                    ty: BindingType::Buffer {
+                        ty: BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
                 },
-                count: None,
-            }],
+                BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: ShaderStages::FRAGMENT,
+                    ty: BindingType::Buffer {
+                        ty: BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+            ],
         });
 
     let biolum_particles_buffer = device.create_buffer(&BufferDescriptor {
@@ -334,13 +346,25 @@ async fn run_perf_test() {
     );
     let biolum_ocean_index_count = biolum_ocean_inds.len() as u32;
 
+    let biolum_dummy_dye_buffer = device.create_buffer(&BufferDescriptor {
+        label: Some("Biolum Test Dummy Dye"),
+        size: (crate::engine::FLUID_DYE_COUNT as u64) * 16,
+        usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
     let biolum_render_bind_group = device.create_bind_group(&BindGroupDescriptor {
         label: Some("Biolum Render Bind Group"),
         layout: &biolum_render_bind_group_layout,
-        entries: &[BindGroupEntry {
-            binding: 0,
-            resource: biolum_particles_buffer.as_entire_binding(),
-        }],
+        entries: &[
+            BindGroupEntry {
+                binding: 0,
+                resource: biolum_particles_buffer.as_entire_binding(),
+            },
+            BindGroupEntry {
+                binding: 1,
+                resource: biolum_dummy_dye_buffer.as_entire_binding(),
+            },
+        ],
     });
 
     let render_pipeline_layout_3d = device.create_pipeline_layout(&PipelineLayoutDescriptor {
@@ -465,6 +489,16 @@ async fn run_perf_test() {
                     binding: 1,
                     visibility: ShaderStages::FRAGMENT,
                     ty: BindingType::Sampler(SamplerBindingType::Filtering),
+                    count: None,
+                },
+                BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: ShaderStages::FRAGMENT,
+                    ty: BindingType::Texture {
+                        sample_type: TextureSampleType::Float { filterable: true },
+                        view_dimension: TextureViewDimension::D3,
+                        multisampled: false,
+                    },
                     count: None,
                 },
             ],
@@ -685,6 +719,10 @@ async fn run_perf_test() {
             BindGroupEntry {
                 binding: 1,
                 resource: BindingResource::Sampler(&acoustic_volume_sampler),
+            },
+            BindGroupEntry {
+                binding: 2,
+                resource: BindingResource::TextureView(&acoustic_volume_view),
             },
         ],
     });
@@ -928,7 +966,7 @@ async fn run_perf_test() {
             &lyrics_render_pipeline_layout_3d
         } else if vis_def.id == 32 {
             &flip_disc_render_pipeline_layout
-        } else if vis_def.id == 33 {
+        } else if matches!(vis_def.id, 6 | 7 | 16 | 28 | 33) {
             &fluid_score_render_pipeline_layout
         } else if is_3d {
             &render_pipeline_layout_3d
@@ -1039,7 +1077,7 @@ async fn run_perf_test() {
             let ocean_buffers = [Some(crate::engine::Vertex::desc())];
             let ocean_p = device.create_render_pipeline(&RenderPipelineDescriptor {
                 label: Some("Biolum Ocean Pipeline"),
-                layout: Some(&render_pipeline_layout_3d),
+                layout: Some(&biolum_render_pipeline_layout),
                 vertex: VertexState {
                     module: &shader_module,
                     entry_point: Some("vs_ocean"),
@@ -1174,6 +1212,7 @@ async fn run_perf_test() {
                             rp.set_pipeline(ocean_p);
                             rp.set_bind_group(0, &uniform_bind_group, &[]);
                             rp.set_bind_group(1, &camera_bind_group, &[]);
+                            rp.set_bind_group(2, &biolum_render_bind_group, &[]);
                             rp.set_vertex_buffer(0, biolum_ocean_vertex_buffer.slice(..));
                             rp.set_index_buffer(
                                 biolum_ocean_index_buffer.slice(..),
@@ -1223,7 +1262,7 @@ async fn run_perf_test() {
                 } else {
                     if vis_def.id == 32 {
                         rp.set_bind_group(1, &flip_disc_render_bind_group, &[]);
-                    } else if vis_def.id == 33 {
+                    } else if matches!(vis_def.id, 6 | 7 | 16 | 28 | 33) {
                         rp.set_bind_group(1, &fluid_score_render_bind_group, &[]);
                     }
                     rp.draw(0..3, 0..1);
@@ -1301,6 +1340,7 @@ async fn run_perf_test() {
                             rp.set_pipeline(ocean_p);
                             rp.set_bind_group(0, &uniform_bind_group, &[]);
                             rp.set_bind_group(1, &camera_bind_group, &[]);
+                            rp.set_bind_group(2, &biolum_render_bind_group, &[]);
                             rp.set_vertex_buffer(0, biolum_ocean_vertex_buffer.slice(..));
                             rp.set_index_buffer(
                                 biolum_ocean_index_buffer.slice(..),
@@ -1350,7 +1390,7 @@ async fn run_perf_test() {
                 } else {
                     if vis_def.id == 32 {
                         rp.set_bind_group(1, &flip_disc_render_bind_group, &[]);
-                    } else if vis_def.id == 33 {
+                    } else if matches!(vis_def.id, 6 | 7 | 16 | 28 | 33) {
                         rp.set_bind_group(1, &fluid_score_render_bind_group, &[]);
                     }
                     rp.draw(0..3, 0..1);
@@ -1543,6 +1583,16 @@ fn test_heatmap_compute_pipeline_creation() {
                     visibility: ShaderStages::COMPUTE,
                     ty: BindingType::Buffer {
                         ty: BufferBindingType::Storage { read_only: false },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: ShaderStages::COMPUTE,
+                    ty: BindingType::Buffer {
+                        ty: BufferBindingType::Storage { read_only: true },
                         has_dynamic_offset: false,
                         min_binding_size: None,
                     },
@@ -2444,6 +2494,24 @@ fn test_acoustic_wave_chamber_compute_and_nodal_interference() {
             usage: BufferUsages::STORAGE | BufferUsages::COPY_SRC | BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        let smoke_a_buf = device.create_buffer(&BufferDescriptor {
+            label: Some("Acoustic Test Smoke A"),
+            size: (VOXELS * 16) as u64,
+            usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let smoke_b_buf = device.create_buffer(&BufferDescriptor {
+            label: Some("Acoustic Test Smoke B"),
+            size: (VOXELS * 16) as u64,
+            usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let packed_smoke_buf = device.create_buffer(&BufferDescriptor {
+            label: Some("Acoustic Test Packed Smoke"),
+            size: (VOXELS * 4) as u64,
+            usage: BufferUsages::STORAGE | BufferUsages::COPY_SRC | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
         let staging_buf = device.create_buffer(&BufferDescriptor {
             label: Some("Acoustic Test Readback"),
             size: (VOXELS * 4) as u64,
@@ -2494,6 +2562,36 @@ fn test_acoustic_wave_chamber_compute_and_nodal_interference() {
                     },
                     count: None,
                 },
+                BindGroupLayoutEntry {
+                    binding: 4,
+                    visibility: ShaderStages::COMPUTE,
+                    ty: BindingType::Buffer {
+                        ty: BufferBindingType::Storage { read_only: false },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                BindGroupLayoutEntry {
+                    binding: 5,
+                    visibility: ShaderStages::COMPUTE,
+                    ty: BindingType::Buffer {
+                        ty: BufferBindingType::Storage { read_only: false },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                BindGroupLayoutEntry {
+                    binding: 6,
+                    visibility: ShaderStages::COMPUTE,
+                    ty: BindingType::Buffer {
+                        ty: BufferBindingType::Storage { read_only: false },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
             ],
         });
         let bind_group = device.create_bind_group(&BindGroupDescriptor {
@@ -2515,6 +2613,18 @@ fn test_acoustic_wave_chamber_compute_and_nodal_interference() {
                 BindGroupEntry {
                     binding: 3,
                     resource: packed_buf.as_entire_binding(),
+                },
+                BindGroupEntry {
+                    binding: 4,
+                    resource: smoke_a_buf.as_entire_binding(),
+                },
+                BindGroupEntry {
+                    binding: 5,
+                    resource: smoke_b_buf.as_entire_binding(),
+                },
+                BindGroupEntry {
+                    binding: 6,
+                    resource: packed_smoke_buf.as_entire_binding(),
                 },
             ],
         });
@@ -2758,6 +2868,24 @@ fn test_neon_acoustic_studio_smoke_blasts_and_toggle() {
             usage: BufferUsages::STORAGE | BufferUsages::COPY_SRC | BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        let smoke_a_buf = device.create_buffer(&BufferDescriptor {
+            label: Some("Studio Test Smoke A"),
+            size: (VOXELS * 16) as u64,
+            usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let smoke_b_buf = device.create_buffer(&BufferDescriptor {
+            label: Some("Studio Test Smoke B"),
+            size: (VOXELS * 16) as u64,
+            usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let packed_smoke_buf = device.create_buffer(&BufferDescriptor {
+            label: Some("Studio Test Packed Smoke"),
+            size: (VOXELS * 4) as u64,
+            usage: BufferUsages::STORAGE | BufferUsages::COPY_SRC | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
 
         let comp_bgl = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
             label: Some("Studio Test Compute BGL"),
@@ -2802,6 +2930,36 @@ fn test_neon_acoustic_studio_smoke_blasts_and_toggle() {
                     },
                     count: None,
                 },
+                BindGroupLayoutEntry {
+                    binding: 4,
+                    visibility: ShaderStages::COMPUTE,
+                    ty: BindingType::Buffer {
+                        ty: BufferBindingType::Storage { read_only: false },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                BindGroupLayoutEntry {
+                    binding: 5,
+                    visibility: ShaderStages::COMPUTE,
+                    ty: BindingType::Buffer {
+                        ty: BufferBindingType::Storage { read_only: false },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                BindGroupLayoutEntry {
+                    binding: 6,
+                    visibility: ShaderStages::COMPUTE,
+                    ty: BindingType::Buffer {
+                        ty: BufferBindingType::Storage { read_only: false },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
             ],
         });
         let comp_bg = device.create_bind_group(&BindGroupDescriptor {
@@ -2823,6 +2981,18 @@ fn test_neon_acoustic_studio_smoke_blasts_and_toggle() {
                 BindGroupEntry {
                     binding: 3,
                     resource: packed_buf.as_entire_binding(),
+                },
+                BindGroupEntry {
+                    binding: 4,
+                    resource: smoke_a_buf.as_entire_binding(),
+                },
+                BindGroupEntry {
+                    binding: 5,
+                    resource: smoke_b_buf.as_entire_binding(),
+                },
+                BindGroupEntry {
+                    binding: 6,
+                    resource: packed_smoke_buf.as_entire_binding(),
                 },
             ],
         });
@@ -2859,6 +3029,22 @@ fn test_neon_acoustic_studio_smoke_blasts_and_toggle() {
             layout: Some(&comp_pipe_layout),
             module: &comp_mod,
             entry_point: Some("cs_step_ba"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
+        let step_smoke_ab_pipe = device.create_compute_pipeline(&ComputePipelineDescriptor {
+            label: Some("Studio Test Step Smoke AB"),
+            layout: Some(&comp_pipe_layout),
+            module: &comp_mod,
+            entry_point: Some("cs_step_smoke_ab"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
+        let step_smoke_ba_pipe = device.create_compute_pipeline(&ComputePipelineDescriptor {
+            label: Some("Studio Test Step Smoke BA"),
+            layout: Some(&comp_pipe_layout),
+            module: &comp_mod,
+            entry_point: Some("cs_step_smoke_ba"),
             compilation_options: Default::default(),
             cache: None,
         });
@@ -2905,6 +3091,21 @@ fn test_neon_acoustic_studio_smoke_blasts_and_toggle() {
             view_formats: &[],
         });
         let vol_view = vol_tex.create_view(&TextureViewDescriptor::default());
+        let smoke_tex = device.create_texture(&TextureDescriptor {
+            label: Some("Studio Test Smoke 3D"),
+            size: Extent3d {
+                width: 64,
+                height: 32,
+                depth_or_array_layers: 64,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: TextureDimension::D3,
+            format: TextureFormat::Rgba8Unorm,
+            usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let smoke_view = smoke_tex.create_view(&TextureViewDescriptor::default());
         let vol_sampler = device.create_sampler(&SamplerDescriptor {
             label: Some("Studio Test Volume Sampler"),
             address_mode_u: AddressMode::ClampToEdge,
@@ -2946,6 +3147,12 @@ fn test_neon_acoustic_studio_smoke_blasts_and_toggle() {
                 cp.dispatch_workgroups(8, 8, 16);
                 cp.set_pipeline(&step_ba_pipe);
                 cp.dispatch_workgroups(8, 8, 16);
+                cp.set_pipeline(if frame % 2 == 0 {
+                    &step_smoke_ab_pipe
+                } else {
+                    &step_smoke_ba_pipe
+                });
+                cp.dispatch_workgroups(8, 8, 16);
             }
             if frame == 89 {
                 step_enc.copy_buffer_to_texture(
@@ -2959,6 +3166,27 @@ fn test_neon_acoustic_studio_smoke_blasts_and_toggle() {
                     },
                     TexelCopyTextureInfo {
                         texture: &vol_tex,
+                        mip_level: 0,
+                        origin: Origin3d::ZERO,
+                        aspect: TextureAspect::All,
+                    },
+                    Extent3d {
+                        width: 64,
+                        height: 32,
+                        depth_or_array_layers: 64,
+                    },
+                );
+                step_enc.copy_buffer_to_texture(
+                    TexelCopyBufferInfo {
+                        buffer: &packed_smoke_buf,
+                        layout: TexelCopyBufferLayout {
+                            offset: 0,
+                            bytes_per_row: Some(64 * 4),
+                            rows_per_image: Some(32),
+                        },
+                    },
+                    TexelCopyTextureInfo {
+                        texture: &smoke_tex,
                         mip_level: 0,
                         origin: Origin3d::ZERO,
                         aspect: TextureAspect::All,
@@ -3059,6 +3287,16 @@ fn test_neon_acoustic_studio_smoke_blasts_and_toggle() {
                     ty: BindingType::Sampler(SamplerBindingType::Filtering),
                     count: None,
                 },
+                BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: ShaderStages::FRAGMENT,
+                    ty: BindingType::Texture {
+                        sample_type: TextureSampleType::Float { filterable: true },
+                        view_dimension: TextureViewDimension::D3,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
             ],
         });
         let bg0 = device.create_bind_group(&BindGroupDescriptor {
@@ -3088,6 +3326,10 @@ fn test_neon_acoustic_studio_smoke_blasts_and_toggle() {
                 BindGroupEntry {
                     binding: 1,
                     resource: BindingResource::Sampler(&vol_sampler),
+                },
+                BindGroupEntry {
+                    binding: 2,
+                    resource: BindingResource::TextureView(&smoke_view),
                 },
             ],
         });
@@ -3648,7 +3890,29 @@ fn test_gpu_bioluminescent_waves_render_and_compute() {
                     },
                     count: None,
                 },
+                BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: ShaderStages::COMPUTE,
+                    ty: BindingType::Buffer {
+                        ty: BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
             ],
+        });
+        let biolum_dummy_vel_buf = device.create_buffer(&BufferDescriptor {
+            label: Some("Biolum Test Dummy Vel"),
+            size: (engine::FLUID_SIM_COUNT as u64) * 16,
+            usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let biolum_dummy_dye_buf = device.create_buffer(&BufferDescriptor {
+            label: Some("Biolum Test Dummy Dye"),
+            size: (engine::FLUID_DYE_COUNT as u64) * 16,
+            usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
         });
         let compute_bg = device.create_bind_group(&BindGroupDescriptor {
             label: Some("Biolum Test Compute BG"),
@@ -3661,6 +3925,10 @@ fn test_gpu_bioluminescent_waves_render_and_compute() {
                 BindGroupEntry {
                     binding: 1,
                     resource: particles_buf.as_entire_binding(),
+                },
+                BindGroupEntry {
+                    binding: 2,
+                    resource: biolum_dummy_vel_buf.as_entire_binding(),
                 },
             ],
         });
@@ -3710,16 +3978,28 @@ fn test_gpu_bioluminescent_waves_render_and_compute() {
         });
         let part_bgl = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
             label: Some("Biolum Test Particles BGL"),
-            entries: &[BindGroupLayoutEntry {
-                binding: 0,
-                visibility: ShaderStages::VERTEX | ShaderStages::FRAGMENT,
-                ty: BindingType::Buffer {
-                    ty: BufferBindingType::Storage { read_only: true },
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
+            entries: &[
+                BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: ShaderStages::VERTEX | ShaderStages::FRAGMENT,
+                    ty: BindingType::Buffer {
+                        ty: BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
                 },
-                count: None,
-            }],
+                BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: ShaderStages::FRAGMENT,
+                    ty: BindingType::Buffer {
+                        ty: BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+            ],
         });
 
         let audio_bg = device.create_bind_group(&BindGroupDescriptor {
@@ -3741,10 +4021,16 @@ fn test_gpu_bioluminescent_waves_render_and_compute() {
         let part_bg = device.create_bind_group(&BindGroupDescriptor {
             label: Some("Biolum Test Particles BG"),
             layout: &part_bgl,
-            entries: &[BindGroupEntry {
-                binding: 0,
-                resource: particles_buf.as_entire_binding(),
-            }],
+            entries: &[
+                BindGroupEntry {
+                    binding: 0,
+                    resource: particles_buf.as_entire_binding(),
+                },
+                BindGroupEntry {
+                    binding: 1,
+                    resource: biolum_dummy_dye_buf.as_entire_binding(),
+                },
+            ],
         });
 
         let layout_3d = device.create_pipeline_layout(&PipelineLayoutDescriptor {
@@ -3799,7 +4085,7 @@ fn test_gpu_bioluminescent_waves_render_and_compute() {
 
         let ocean_pipe = device.create_render_pipeline(&RenderPipelineDescriptor {
             label: Some("Biolum Test Ocean Pipeline"),
-            layout: Some(&layout_3d),
+            layout: Some(&layout_particles),
             vertex: VertexState {
                 module: &render_mod,
                 entry_point: Some("vs_ocean"),
@@ -4012,6 +4298,7 @@ fn test_gpu_bioluminescent_waves_render_and_compute() {
                 rp.set_pipeline(&ocean_pipe);
                 rp.set_bind_group(0, &audio_bg, &[]);
                 rp.set_bind_group(1, &cam_bg, &[]);
+                rp.set_bind_group(2, &part_bg, &[]);
                 rp.set_vertex_buffer(0, ocean_vb.slice(..));
                 rp.set_index_buffer(ocean_ib.slice(..), IndexFormat::Uint32);
                 rp.draw_indexed(0..ocean_index_count, 0, 0..1);
@@ -4225,6 +4512,7 @@ fn test_gpu_bioluminescent_waves_render_and_compute() {
                     rp.set_pipeline(&ocean_pipe);
                     rp.set_bind_group(0, &audio_bg, &[]);
                     rp.set_bind_group(1, &cam_bg, &[]);
+                    rp.set_bind_group(2, &part_bg, &[]);
                     rp.set_vertex_buffer(0, ocean_vb.slice(..));
                     rp.set_index_buffer(ocean_ib.slice(..), IndexFormat::Uint32);
                     rp.draw_indexed(0..ocean_index_count, 0, 0..1);
@@ -7176,6 +7464,2584 @@ fn test_fluid_score_compute_and_render_verification() {
         assert!(
             !error_caught.load(std::sync::atomic::Ordering::SeqCst),
             "WGPU validation error was triggered during Fluid Score test!"
+        );
+    });
+}
+
+#[test]
+fn test_fluid_enhancements_ab_capture() {
+    pollster::block_on(async {
+        let ab_dir = std::env::var("AB_CAPTURE_DIR").ok();
+        let total_frames: u32 = if ab_dir.is_some() { 121 } else { 24 };
+        let w: u32 = 960;
+        let h: u32 = 540;
+        let aspect = w as f32 / h as f32;
+        let dt = 1.0_f32 / 60.0_f32;
+
+        let instance = Instance::new(InstanceDescriptor {
+            backends: Backends::PRIMARY,
+            flags: InstanceFlags::default(),
+            backend_options: BackendOptions::default(),
+            display: None,
+            memory_budget_thresholds: MemoryBudgetThresholds::default(),
+        });
+        let Ok(adapter) = instance
+            .request_adapter(&RequestAdapterOptions {
+                power_preference: PowerPreference::HighPerformance,
+                compatible_surface: None,
+                force_fallback_adapter: false,
+                apply_limit_buckets: false,
+            })
+            .await
+        else {
+            println!("Skipping test_fluid_enhancements_ab_capture: no GPU adapter");
+            return;
+        };
+
+        let (device, queue) = match adapter
+            .request_device(&DeviceDescriptor {
+                label: Some("AB Capture Device"),
+                required_features: Features::empty(),
+                required_limits: Limits::default(),
+                memory_hints: MemoryHints::default(),
+                ..Default::default()
+            })
+            .await
+        {
+            Ok(dq) => dq,
+            Err(e) => {
+                println!("Skipping test_fluid_enhancements_ab_capture: {e:?}");
+                return;
+            }
+        };
+
+        let error_caught = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let err_flag = error_caught.clone();
+        device.on_uncaptured_error(std::sync::Arc::new(move |err| {
+            eprintln!("WGPU uncaptured error in AB capture test: {err:?}");
+            err_flag.store(true, std::sync::atomic::Ordering::SeqCst);
+        }));
+
+        const SHADER_COMMON: &str = include_str!("../src/shaders/_common.wgsl");
+        const SHADER_GLYPH: &str = include_str!("../src/shaders/_glyph_font.wgsl");
+        let resolve = |src: &str| -> String {
+            src.replace("// INCLUDE: common", SHADER_COMMON)
+                .replace("// INCLUDE: glyph_font", SHADER_GLYPH)
+        };
+
+        // Helper to generate deterministic musical audio state for frame `f`
+        let make_audio_frame = |frame: u32| -> (
+            Vec<f32>,
+            Vec<f32>,
+            Vec<Vec<f32>>,
+            engine::AudioUniforms,
+        ) {
+            let t = (frame as f32 + 0.5) * dt;
+            // 120 BPM kick (2 Hz), snare (1 Hz offset), lead arpeggio, hi-hat shimmer
+            let beat_phase = (t * 2.0).fract();
+            let kick = (-beat_phase * 5.5).exp();
+            let snare_phase = (t * 1.0 + 0.5).fract();
+            let snare = (-snare_phase * 7.0).exp();
+            let hat_phase = (t * 4.0).fract();
+            let hat = (-hat_phase * 9.0).exp();
+            let lead_pos = 0.35 + 0.30 * (t * 2.3).sin();
+
+            let mut spec = vec![0.0_f32; 1024];
+            for (b, val) in spec.iter_mut().enumerate() {
+                let bf = b as f32 / 1024.0;
+                let sub = kick * 92.0 * (-(bf * 45.0).powi(2)).exp();
+                let body = snare * 68.0 * (-((bf - 0.10) * 16.0).powi(2)).exp();
+                let lead = (0.45 + 0.55 * (t * 3.7).sin().abs())
+                    * 72.0
+                    * (-((bf - lead_pos * 0.45) * 18.0).powi(2)).exp();
+                let air = (hat * 56.0 + 14.0) * (-((bf - 0.68) * 6.0).powi(2)).exp();
+                *val = (sub + body + lead + air + 4.0).clamp(0.0, 100.0);
+            }
+
+            let mut ch_vus = vec![0.0_f32; 12];
+            for (c, vu) in ch_vus.iter_mut().enumerate() {
+                let cf = c as f32;
+                let base = if c == 3 {
+                    kick * 0.95
+                } else if c < 2 {
+                    0.35 + kick * 0.55 + 0.15 * (t * 3.1 + cf).sin()
+                } else if c < 8 {
+                    0.28 + snare * 0.52 + 0.22 * (t * 4.2 + cf * 0.9).cos().abs()
+                } else {
+                    0.25 + hat * 0.62 + 0.18 * (t * 5.3 + cf * 1.3).sin().abs()
+                };
+                *vu = base.clamp(0.05, 1.0);
+            }
+
+            let mut raw_audio = vec![vec![0.0_f32; 128]; 12];
+            for (c, buf) in raw_audio.iter_mut().enumerate() {
+                let ph = (c as f32) * 0.52;
+                for (s, smp) in buf.iter_mut().enumerate() {
+                    let sf = s as f32 / 128.0;
+                    *smp = ch_vus[c] * 0.55 * (t * 28.0 + sf * 12.56 + ph).sin();
+                }
+            }
+
+            let mut uniforms = engine::AudioUniforms {
+                spectrum: [0.0; 1024],
+                fire_heat: [0.0; 1024],
+                channels: [0.0; 32],
+                channel_peaks: [0.0; 32],
+                spatial_channels: [0.0; 16],
+                display_order: [10, 8, 4, 0, 2, 3, 1, 5, 9, 11, 6, 7, 12, 13, 14, 15],
+                channel_phases: [0.0; 32],
+                vu_segment_glows: [0; 256],
+                num_channels: 12,
+                mode: 0,
+                time: t,
+                duration: 120.0,
+                smooth_time: t,
+                heatmap_row: frame,
+                fft_channels: 12,
+                num_spatial_channels: 12,
+                ui_meters_rect: [0.0; 4],
+                ui_heatmap_rect: [0.0; 4],
+                ui_fire_rect: [0.0; 4],
+                waveform_resolution: 512,
+                waveform_history_size: 64,
+                frame_count: frame,
+                step_fraction: 0.0,
+                steps_to_fill: 1,
+                aspect_ratio: aspect,
+                frame_dt: dt,
+                history_cam_z: 0.0,
+                fire_intensity: 1.0,
+                waveform_history_ring_base: 0,
+                _pad2: 0.0,
+                _pad3: 0.0,
+            };
+            uniforms.spectrum.copy_from_slice(&spec);
+            uniforms.fire_heat.copy_from_slice(&spec);
+            for i in 0..12 {
+                uniforms.channels[i] = ch_vus[i];
+                uniforms.channel_peaks[i] = (ch_vus[i] * 1.08).min(1.0);
+                uniforms.spatial_channels[i] = ch_vus[i];
+            }
+            (spec, ch_vus, raw_audio, uniforms)
+        };
+
+        // Shared offscreen RGBA8 render target + readback
+        let color_tex = device.create_texture(&TextureDescriptor {
+            label: Some("AB Capture Color"),
+            size: Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: TextureDimension::D2,
+            format: TextureFormat::Rgba8Unorm,
+            usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let color_view = color_tex.create_view(&TextureViewDescriptor::default());
+        let depth_tex = device.create_texture(&TextureDescriptor {
+            label: Some("AB Capture Depth"),
+            size: Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: TextureDimension::D2,
+            format: TextureFormat::Depth32Float,
+            usage: TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        });
+        let depth_view = depth_tex.create_view(&TextureViewDescriptor::default());
+        let padded_bpr = (w * 4 + 255) & !255;
+        let readback_buf = device.create_buffer(&BufferDescriptor {
+            label: Some("AB Capture Readback"),
+            size: (padded_bpr * h) as u64,
+            usage: BufferUsages::MAP_READ | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+
+        let save_capture = |name: &str| {
+            let mut enc = device.create_command_encoder(&CommandEncoderDescriptor {
+                label: Some("AB Copy"),
+            });
+            enc.copy_texture_to_buffer(
+                TexelCopyTextureInfo {
+                    texture: &color_tex,
+                    mip_level: 0,
+                    origin: Origin3d::ZERO,
+                    aspect: TextureAspect::All,
+                },
+                TexelCopyBufferInfo {
+                    buffer: &readback_buf,
+                    layout: TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(padded_bpr),
+                        rows_per_image: Some(h),
+                    },
+                },
+                Extent3d {
+                    width: w,
+                    height: h,
+                    depth_or_array_layers: 1,
+                },
+            );
+            queue.submit(Some(enc.finish()));
+            let slice = readback_buf.slice(..);
+            let (tx, rx) = std::sync::mpsc::channel();
+            slice.map_async(MapMode::Read, move |r| tx.send(r).unwrap());
+            let _ = device.poll(PollType::Wait {
+                submission_index: None,
+                timeout: None,
+            });
+            rx.recv().unwrap().unwrap();
+            let mapped = slice.get_mapped_range().unwrap();
+            let mut rgba = Vec::with_capacity((w * h * 4) as usize);
+            for y in 0..h as usize {
+                let row = y * padded_bpr as usize;
+                rgba.extend_from_slice(&mapped[row..row + (w * 4) as usize]);
+            }
+            drop(mapped);
+            readback_buf.unmap();
+
+            let non_black = rgba
+                .chunks_exact(4)
+                .filter(|px| px[0] > 4 || px[1] > 4 || px[2] > 4)
+                .count();
+            assert!(
+                non_black > 50,
+                "AB capture {name} rendered mostly black ({non_black} lit pixels)"
+            );
+            if let Some(dir) = &ab_dir {
+                let path = std::path::Path::new(dir).join(name);
+                image::save_buffer(&path, &rgba, w, h, image::ColorType::Rgba8)
+                    .expect("Failed to save AB capture PNG");
+                println!("Saved AB capture: {} (lit={non_black})", path.display());
+            }
+        };
+
+        // Shared base buffers for fullscreen visualizers
+        let uniform_buf = device.create_buffer(&BufferDescriptor {
+            label: Some("AB Uniforms"),
+            size: std::mem::size_of::<engine::AudioUniforms>() as u64,
+            usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let camera_buf = device.create_buffer(&BufferDescriptor {
+            label: Some("AB Camera"),
+            size: std::mem::size_of::<engine::CameraUniforms>() as u64,
+            usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let waveform_buf = device.create_buffer(&BufferDescriptor {
+            label: Some("AB Waveform"),
+            size: 16384,
+            usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let history_tex = device.create_texture(&TextureDescriptor {
+            label: Some("AB History Tex"),
+            size: Extent3d {
+                width: 64,
+                height: 64,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: TextureDimension::D2,
+            format: TextureFormat::R32Float,
+            usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let history_view = history_tex.create_view(&TextureViewDescriptor::default());
+        let fire_grid_tex = device.create_texture(&TextureDescriptor {
+            label: Some("AB Fire Grid Tex"),
+            size: Extent3d {
+                width: 1024,
+                height: 576,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: TextureDimension::D2,
+            format: TextureFormat::R32Float,
+            usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let fire_grid_view = fire_grid_tex.create_view(&TextureViewDescriptor::default());
+        let gpu_spec_buf = device.create_buffer(&BufferDescriptor {
+            label: Some("AB Multi Spectrum"),
+            size: (12 * 1024 * 8) as u64,
+            usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+
+        let base_bgl = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
+            label: Some("AB Base BGL"),
+            entries: &[
+                BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: ShaderStages::VERTEX | ShaderStages::FRAGMENT,
+                    ty: BindingType::Buffer {
+                        ty: BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: ShaderStages::VERTEX | ShaderStages::FRAGMENT,
+                    ty: BindingType::Buffer {
+                        ty: BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: ShaderStages::VERTEX | ShaderStages::FRAGMENT,
+                    ty: BindingType::Texture {
+                        sample_type: TextureSampleType::Float { filterable: false },
+                        view_dimension: TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: ShaderStages::FRAGMENT,
+                    ty: BindingType::Texture {
+                        sample_type: TextureSampleType::Float { filterable: false },
+                        view_dimension: TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                BindGroupLayoutEntry {
+                    binding: 4,
+                    visibility: ShaderStages::VERTEX | ShaderStages::FRAGMENT,
+                    ty: BindingType::Buffer {
+                        ty: BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+            ],
+        });
+        let base_bg = device.create_bind_group(&BindGroupDescriptor {
+            label: Some("AB Base BG"),
+            layout: &base_bgl,
+            entries: &[
+                BindGroupEntry {
+                    binding: 0,
+                    resource: uniform_buf.as_entire_binding(),
+                },
+                BindGroupEntry {
+                    binding: 1,
+                    resource: waveform_buf.as_entire_binding(),
+                },
+                BindGroupEntry {
+                    binding: 2,
+                    resource: BindingResource::TextureView(&history_view),
+                },
+                BindGroupEntry {
+                    binding: 3,
+                    resource: BindingResource::TextureView(&fire_grid_view),
+                },
+                BindGroupEntry {
+                    binding: 4,
+                    resource: gpu_spec_buf.as_entire_binding(),
+                },
+            ],
+        });
+        let cam_bgl = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
+            label: Some("AB Cam BGL"),
+            entries: &[BindGroupLayoutEntry {
+                binding: 0,
+                visibility: ShaderStages::VERTEX | ShaderStages::FRAGMENT,
+                ty: BindingType::Buffer {
+                    ty: BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            }],
+        });
+        let cam_bg = device.create_bind_group(&BindGroupDescriptor {
+            label: Some("AB Cam BG"),
+            layout: &cam_bgl,
+            entries: &[BindGroupEntry {
+                binding: 0,
+                resource: camera_buf.as_entire_binding(),
+            }],
+        });
+        let fs_pipe_layout = device.create_pipeline_layout(&PipelineLayoutDescriptor {
+            label: Some("AB Fullscreen Pipe Layout"),
+            bind_group_layouts: &[Some(&base_bgl)],
+            immediate_size: 0,
+        });
+
+        let render_fullscreen_simple = |label: &str, wgsl: &str, mode_id: u32, frame_idx: u32| {
+            let (_, _, _, mut u) = make_audio_frame(frame_idx);
+            u.mode = mode_id;
+            queue.write_buffer(&uniform_buf, 0, bytemuck::cast_slice(&[u]));
+            let module = device.create_shader_module(ShaderModuleDescriptor {
+                label: Some(label),
+                source: ShaderSource::Wgsl(std::borrow::Cow::Owned(resolve(wgsl))),
+            });
+            let pipe = device.create_render_pipeline(&RenderPipelineDescriptor {
+                label: Some(label),
+                layout: Some(&fs_pipe_layout),
+                vertex: VertexState {
+                    module: &module,
+                    entry_point: Some("vs_main"),
+                    buffers: &[],
+                    compilation_options: PipelineCompilationOptions::default(),
+                },
+                fragment: Some(FragmentState {
+                    module: &module,
+                    entry_point: Some("fs_main"),
+                    targets: &[Some(ColorTargetState {
+                        format: TextureFormat::Rgba8Unorm,
+                        blend: Some(BlendState::REPLACE),
+                        write_mask: ColorWrites::ALL,
+                    })],
+                    compilation_options: PipelineCompilationOptions::default(),
+                }),
+                primitive: PrimitiveState::default(),
+                depth_stencil: None,
+                multisample: MultisampleState::default(),
+                multiview_mask: None,
+                cache: None,
+            });
+            let mut enc = device.create_command_encoder(&CommandEncoderDescriptor {
+                label: Some(label),
+            });
+            {
+                let mut rp = enc.begin_render_pass(&RenderPassDescriptor {
+                    label: Some(label),
+                    color_attachments: &[Some(RenderPassColorAttachment {
+                        view: &color_view,
+                        resolve_target: None,
+                        depth_slice: None,
+                        ops: Operations {
+                            load: LoadOp::Clear(Color::BLACK),
+                            store: StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: None,
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                    multiview_mask: None,
+                });
+                rp.set_pipeline(&pipe);
+                rp.set_bind_group(0, &base_bg, &[]);
+                rp.draw(0..3, 0..1);
+            }
+            queue.submit(Some(enc.finish()));
+        };
+
+        // Shared Fluid2D pool (reused identically across IDs 6, 20, 7, 16, 28)
+        let fluid_params_buf = device.create_buffer(&BufferDescriptor {
+            label: Some("AB Fluid2D Params"),
+            size: std::mem::size_of::<engine::FluidScoreParams>() as u64,
+            usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let fluid_lanes_buf = device.create_buffer(&BufferDescriptor {
+            label: Some("AB Fluid2D Lanes"),
+            size: (engine::FLUID_SCORE_LANE_COUNT as u64) * 16,
+            usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let fluid_vel_a = device.create_buffer(&BufferDescriptor {
+            label: Some("AB Fluid2D Vel A"),
+            size: (engine::FLUID_SIM_COUNT as u64) * 16,
+            usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let fluid_vel_b = device.create_buffer(&BufferDescriptor {
+            label: Some("AB Fluid2D Vel B"),
+            size: (engine::FLUID_SIM_COUNT as u64) * 16,
+            usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let fluid_press_a = device.create_buffer(&BufferDescriptor {
+            label: Some("AB Fluid2D Press A"),
+            size: (engine::FLUID_SIM_COUNT as u64) * 16,
+            usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let fluid_press_b = device.create_buffer(&BufferDescriptor {
+            label: Some("AB Fluid2D Press B"),
+            size: (engine::FLUID_SIM_COUNT as u64) * 16,
+            usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let fluid_dye_a = device.create_buffer(&BufferDescriptor {
+            label: Some("AB Fluid2D Dye A"),
+            size: (engine::FLUID_DYE_COUNT as u64) * 16,
+            usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let fluid_dye_b = device.create_buffer(&BufferDescriptor {
+            label: Some("AB Fluid2D Dye B"),
+            size: (engine::FLUID_DYE_COUNT as u64) * 16,
+            usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let fluid_particles = device.create_buffer(&BufferDescriptor {
+            label: Some("AB Fluid2D Particles"),
+            size: (engine::FLUID_PARTICLE_COUNT as u64) * 32,
+            usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let fluid_sparkle = device.create_buffer(&BufferDescriptor {
+            label: Some("AB Fluid2D Sparkle"),
+            size: (engine::FLUID_DYE_COUNT as u64) * 4,
+            usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+
+        let fluid_bg0_layout = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
+            label: Some("AB Fluid2D Comp BG0 BGL"),
+            entries: &[
+                BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: ShaderStages::COMPUTE,
+                    ty: BindingType::Buffer {
+                        ty: BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: ShaderStages::COMPUTE,
+                    ty: BindingType::Buffer {
+                        ty: BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: ShaderStages::COMPUTE,
+                    ty: BindingType::Buffer {
+                        ty: BufferBindingType::Storage { read_only: false },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: ShaderStages::COMPUTE,
+                    ty: BindingType::Buffer {
+                        ty: BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                BindGroupLayoutEntry {
+                    binding: 4,
+                    visibility: ShaderStages::COMPUTE,
+                    ty: BindingType::Buffer {
+                        ty: BufferBindingType::Storage { read_only: false },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+            ],
+        });
+        let make_fluid_bg0 = |label: &str,
+                              v_in: &Buffer,
+                              v_out: &Buffer,
+                              p_in: &Buffer,
+                              p_out: &Buffer| {
+            device.create_bind_group(&BindGroupDescriptor {
+                label: Some(label),
+                layout: &fluid_bg0_layout,
+                entries: &[
+                    BindGroupEntry {
+                        binding: 0,
+                        resource: fluid_params_buf.as_entire_binding(),
+                    },
+                    BindGroupEntry {
+                        binding: 1,
+                        resource: v_in.as_entire_binding(),
+                    },
+                    BindGroupEntry {
+                        binding: 2,
+                        resource: v_out.as_entire_binding(),
+                    },
+                    BindGroupEntry {
+                        binding: 3,
+                        resource: p_in.as_entire_binding(),
+                    },
+                    BindGroupEntry {
+                        binding: 4,
+                        resource: p_out.as_entire_binding(),
+                    },
+                ],
+            })
+        };
+        let fluid_bg0_ab = make_fluid_bg0(
+            "AB Fluid2D BG0 AB",
+            &fluid_vel_a,
+            &fluid_vel_b,
+            &fluid_press_a,
+            &fluid_press_b,
+        );
+        let fluid_bg0_ba = make_fluid_bg0(
+            "AB Fluid2D BG0 BA",
+            &fluid_vel_b,
+            &fluid_vel_a,
+            &fluid_press_b,
+            &fluid_press_a,
+        );
+        let fluid_bg0_proj = make_fluid_bg0(
+            "AB Fluid2D BG0 Proj",
+            &fluid_vel_b,
+            &fluid_vel_a,
+            &fluid_press_a,
+            &fluid_press_b,
+        );
+
+        let fluid_bg1_layout = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
+            label: Some("AB Fluid2D Comp BG1 BGL"),
+            entries: &[
+                BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: ShaderStages::COMPUTE,
+                    ty: BindingType::Buffer {
+                        ty: BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: ShaderStages::COMPUTE,
+                    ty: BindingType::Buffer {
+                        ty: BufferBindingType::Storage { read_only: false },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: ShaderStages::COMPUTE,
+                    ty: BindingType::Buffer {
+                        ty: BufferBindingType::Storage { read_only: false },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: ShaderStages::COMPUTE,
+                    ty: BindingType::Buffer {
+                        ty: BufferBindingType::Storage { read_only: false },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+            ],
+        });
+        let make_fluid_bg1 = |label: &str, d_in: &Buffer, d_out: &Buffer| {
+            device.create_bind_group(&BindGroupDescriptor {
+                label: Some(label),
+                layout: &fluid_bg1_layout,
+                entries: &[
+                    BindGroupEntry {
+                        binding: 0,
+                        resource: d_in.as_entire_binding(),
+                    },
+                    BindGroupEntry {
+                        binding: 1,
+                        resource: d_out.as_entire_binding(),
+                    },
+                    BindGroupEntry {
+                        binding: 2,
+                        resource: fluid_particles.as_entire_binding(),
+                    },
+                    BindGroupEntry {
+                        binding: 3,
+                        resource: fluid_sparkle.as_entire_binding(),
+                    },
+                ],
+            })
+        };
+        let fluid_bg1_ab = make_fluid_bg1("AB Fluid2D BG1 AB", &fluid_dye_a, &fluid_dye_b);
+        let fluid_bg1_ba = make_fluid_bg1("AB Fluid2D BG1 BA", &fluid_dye_b, &fluid_dye_a);
+        let fluid_comp_pl = device.create_pipeline_layout(&PipelineLayoutDescriptor {
+            label: Some("AB Fluid2D Comp PL"),
+            bind_group_layouts: &[Some(&fluid_bg0_layout), Some(&fluid_bg1_layout)],
+            immediate_size: 0,
+        });
+
+        let fluid_ren_bgl = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
+            label: Some("AB Fluid2D Ren BGL"),
+            entries: &[
+                BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: ShaderStages::FRAGMENT,
+                    ty: BindingType::Buffer {
+                        ty: BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: ShaderStages::FRAGMENT,
+                    ty: BindingType::Buffer {
+                        ty: BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: ShaderStages::FRAGMENT,
+                    ty: BindingType::Buffer {
+                        ty: BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: ShaderStages::FRAGMENT,
+                    ty: BindingType::Buffer {
+                        ty: BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+            ],
+        });
+        let make_fluid_ren_bg = |label: &str, dye_buf: &Buffer| {
+            device.create_bind_group(&BindGroupDescriptor {
+                label: Some(label),
+                layout: &fluid_ren_bgl,
+                entries: &[
+                    BindGroupEntry {
+                        binding: 0,
+                        resource: fluid_params_buf.as_entire_binding(),
+                    },
+                    BindGroupEntry {
+                        binding: 1,
+                        resource: dye_buf.as_entire_binding(),
+                    },
+                    BindGroupEntry {
+                        binding: 2,
+                        resource: fluid_sparkle.as_entire_binding(),
+                    },
+                    BindGroupEntry {
+                        binding: 3,
+                        resource: fluid_lanes_buf.as_entire_binding(),
+                    },
+                ],
+            })
+        };
+        let fluid_ren_bg_a = make_fluid_ren_bg("AB Fluid2D Ren BG A", &fluid_dye_a);
+        let fluid_ren_bg_b = make_fluid_ren_bg("AB Fluid2D Ren BG B", &fluid_dye_b);
+        let fluid_fs_pl = device.create_pipeline_layout(&PipelineLayoutDescriptor {
+            label: Some("AB Fluid2D Fullscreen PL"),
+            bind_group_layouts: &[Some(&base_bgl), Some(&fluid_ren_bgl)],
+            immediate_size: 0,
+        });
+
+        struct FluidPipes {
+            adv_vel: ComputePipeline,
+            div: ComputePipeline,
+            p_red: ComputePipeline,
+            p_blk: ComputePipeline,
+            proj: ComputePipeline,
+            adv_dye: ComputePipeline,
+            part: ComputePipeline,
+        }
+        let build_fluid_pipes = |label: &str, wgsl: &str| {
+            let shader = device.create_shader_module(ShaderModuleDescriptor {
+                label: Some(label),
+                source: ShaderSource::Wgsl(std::borrow::Cow::Owned(resolve(wgsl))),
+            });
+            let mk = |ep: &str| {
+                device.create_compute_pipeline(&ComputePipelineDescriptor {
+                    label: Some(ep),
+                    layout: Some(&fluid_comp_pl),
+                    module: &shader,
+                    entry_point: Some(ep),
+                    compilation_options: PipelineCompilationOptions::default(),
+                    cache: None,
+                })
+            };
+            FluidPipes {
+                adv_vel: mk("cs_advect_vel_forces"),
+                div: mk("cs_divergence"),
+                p_red: mk("cs_pressure_red"),
+                p_blk: mk("cs_pressure_black"),
+                proj: mk("cs_project_and_curl"),
+                adv_dye: mk("cs_advect_dye"),
+                part: mk("cs_step_particles"),
+            }
+        };
+        let firesim_pipes = build_fluid_pipes(
+            "AB FireSim Compute",
+            include_str!("../src/shaders/firesim_compute.wgsl"),
+        );
+        let fluid_fx_pipes = build_fluid_pipes(
+            "AB FluidFX Compute",
+            include_str!("../src/shaders/fluid_effects_compute.wgsl"),
+        );
+
+        let clear_fluid_pool = |sim_state: &mut engine::FluidScoreSimState,
+                                dye_ping: &mut bool| {
+            *sim_state = engine::FluidScoreSimState::default();
+            *dye_ping = true;
+            let mut enc = device.create_command_encoder(&CommandEncoderDescriptor {
+                label: Some("AB Clear Fluid Pool"),
+            });
+            enc.clear_buffer(&fluid_vel_a, 0, None);
+            enc.clear_buffer(&fluid_vel_b, 0, None);
+            enc.clear_buffer(&fluid_press_a, 0, None);
+            enc.clear_buffer(&fluid_press_b, 0, None);
+            enc.clear_buffer(&fluid_dye_a, 0, None);
+            enc.clear_buffer(&fluid_dye_b, 0, None);
+            enc.clear_buffer(&fluid_particles, 0, None);
+            enc.clear_buffer(&fluid_sparkle, 0, None);
+            queue.submit(Some(enc.finish()));
+        };
+
+        let step_fluid_frame = |pipes: &FluidPipes,
+                                mode: engine::FluidEffectMode,
+                                sim_state: &mut engine::FluidScoreSimState,
+                                dye_ping: &mut bool,
+                                spec: &[f32],
+                                ch_vus: &[f32],
+                                smooth_t: f32,
+                                initialized: bool| {
+            let (fx_params, substeps) = sim_state.step_effect(
+                mode,
+                spec,
+                ch_vus,
+                dt,
+                aspect,
+                true,
+                smooth_t,
+                1.0,
+                initialized,
+            );
+            queue.write_buffer(&fluid_params_buf, 0, bytemuck::cast_slice(&[fx_params]));
+            let mut enc = device.create_command_encoder(&CommandEncoderDescriptor {
+                label: Some("AB Fluid Step"),
+            });
+            {
+                let mut cp = enc.begin_compute_pass(&ComputePassDescriptor {
+                    label: Some("AB Fluid CP"),
+                    timestamp_writes: None,
+                });
+                for _ in 0..substeps.clamp(1, 2) {
+                    let bg1_cur = if *dye_ping { &fluid_bg1_ab } else { &fluid_bg1_ba };
+                    cp.set_pipeline(&pipes.adv_vel);
+                    cp.set_bind_group(0, Some(&fluid_bg0_ab), &[]);
+                    cp.set_bind_group(1, Some(bg1_cur), &[]);
+                    cp.dispatch_workgroups(engine::FLUID_SIM_WG_X, engine::FLUID_SIM_WG_Y, 1);
+
+                    cp.set_pipeline(&pipes.div);
+                    cp.set_bind_group(0, Some(&fluid_bg0_ba), &[]);
+                    cp.dispatch_workgroups(engine::FLUID_SIM_WG_X, engine::FLUID_SIM_WG_Y, 1);
+
+                    cp.set_bind_group(0, Some(&fluid_bg0_ba), &[]);
+                    for _ in 0..14 {
+                        cp.set_pipeline(&pipes.p_red);
+                        cp.dispatch_workgroups(engine::FLUID_SIM_WG_X, engine::FLUID_SIM_WG_Y, 1);
+                        cp.set_pipeline(&pipes.p_blk);
+                        cp.dispatch_workgroups(engine::FLUID_SIM_WG_X, engine::FLUID_SIM_WG_Y, 1);
+                    }
+
+                    cp.set_pipeline(&pipes.proj);
+                    cp.set_bind_group(0, Some(&fluid_bg0_proj), &[]);
+                    cp.dispatch_workgroups(engine::FLUID_SIM_WG_X, engine::FLUID_SIM_WG_Y, 1);
+
+                    cp.set_pipeline(&pipes.adv_dye);
+                    cp.set_bind_group(0, Some(&fluid_bg0_ab), &[]);
+                    cp.set_bind_group(1, Some(bg1_cur), &[]);
+                    cp.dispatch_workgroups(engine::FLUID_DYE_WG_X, engine::FLUID_DYE_WG_Y, 1);
+
+                    cp.set_pipeline(&pipes.part);
+                    cp.set_bind_group(0, Some(&fluid_bg0_ab), &[]);
+                    cp.set_bind_group(1, Some(bg1_cur), &[]);
+                    cp.dispatch_workgroups(engine::FLUID_PARTICLE_WG, 1, 1);
+
+                    *dye_ping = !*dye_ping;
+                }
+            }
+            queue.submit(Some(enc.finish()));
+        };
+
+        let render_fullscreen_fluid = |label: &str, wgsl: &str, mode_id: u32, frame_idx: u32, dye_ping: bool| {
+            let (_, _, _, mut u) = make_audio_frame(frame_idx);
+            u.mode = mode_id;
+            queue.write_buffer(&uniform_buf, 0, bytemuck::cast_slice(&[u]));
+            let module = device.create_shader_module(ShaderModuleDescriptor {
+                label: Some(label),
+                source: ShaderSource::Wgsl(std::borrow::Cow::Owned(resolve(wgsl))),
+            });
+            let pipe = device.create_render_pipeline(&RenderPipelineDescriptor {
+                label: Some(label),
+                layout: Some(&fluid_fs_pl),
+                vertex: VertexState {
+                    module: &module,
+                    entry_point: Some("vs_main"),
+                    buffers: &[],
+                    compilation_options: PipelineCompilationOptions::default(),
+                },
+                fragment: Some(FragmentState {
+                    module: &module,
+                    entry_point: Some("fs_main"),
+                    targets: &[Some(ColorTargetState {
+                        format: TextureFormat::Rgba8Unorm,
+                        blend: Some(BlendState::REPLACE),
+                        write_mask: ColorWrites::ALL,
+                    })],
+                    compilation_options: PipelineCompilationOptions::default(),
+                }),
+                primitive: PrimitiveState::default(),
+                depth_stencil: None,
+                multisample: MultisampleState::default(),
+                multiview_mask: None,
+                cache: None,
+            });
+            let mut enc = device.create_command_encoder(&CommandEncoderDescriptor {
+                label: Some(label),
+            });
+            {
+                let mut rp = enc.begin_render_pass(&RenderPassDescriptor {
+                    label: Some(label),
+                    color_attachments: &[Some(RenderPassColorAttachment {
+                        view: &color_view,
+                        resolve_target: None,
+                        depth_slice: None,
+                        ops: Operations {
+                            load: LoadOp::Clear(Color::BLACK),
+                            store: StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: None,
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                    multiview_mask: None,
+                });
+                rp.set_pipeline(&pipe);
+                rp.set_bind_group(0, &base_bg, &[]);
+                rp.set_bind_group(
+                    1,
+                    if dye_ping { &fluid_ren_bg_a } else { &fluid_ren_bg_b },
+                    &[],
+                );
+                rp.draw(0..3, 0..1);
+            }
+            queue.submit(Some(enc.finish()));
+        };
+
+        let render_fluid_fx_capture = |label: &str,
+                                       wgsl: &str,
+                                       mode_id: u32,
+                                       fx_mode: engine::FluidEffectMode,
+                                       save_name: &str| {
+            let mut sim = engine::FluidScoreSimState::default();
+            let mut dye_ping = true;
+            clear_fluid_pool(&mut sim, &mut dye_ping);
+            for f in 0..total_frames {
+                let (spec, ch_vus, _, u) = make_audio_frame(f);
+                step_fluid_frame(
+                    &fluid_fx_pipes,
+                    fx_mode,
+                    &mut sim,
+                    &mut dye_ping,
+                    &spec,
+                    &ch_vus,
+                    u.smooth_time,
+                    f > 0,
+                );
+            }
+            render_fullscreen_fluid(label, wgsl, mode_id, total_frames - 1, dye_ping);
+            save_capture(save_name);
+        };
+
+        // ------------------------------------------------------------------
+        // 1. Fire Simulation (ID 6) - Decoupled Stable Fluids + Thermo-Fluid + Embers
+        // ------------------------------------------------------------------
+        {
+            let mut sim = engine::FluidScoreSimState::default();
+            let mut dye_ping = true;
+            clear_fluid_pool(&mut sim, &mut dye_ping);
+            for f in 0..total_frames {
+                let (spec, ch_vus, _, u) = make_audio_frame(f);
+                step_fluid_frame(
+                    &firesim_pipes,
+                    engine::FluidEffectMode::FireSim,
+                    &mut sim,
+                    &mut dye_ping,
+                    &spec,
+                    &ch_vus,
+                    u.smooth_time,
+                    f > 0,
+                );
+            }
+            render_fullscreen_fluid(
+                "AB FireSim Render",
+                include_str!("../src/shaders/vis_firesim.wgsl"),
+                6,
+                total_frames - 1,
+                dye_ping,
+            );
+            save_capture("01_firesim.png");
+        }
+
+        // ------------------------------------------------------------------
+        // 2 & 3. Bioluminescent Waves (ID 20) — Persp & Top-Down
+        // ------------------------------------------------------------------
+        {
+            let particles_buf = device.create_buffer(&BufferDescriptor {
+                label: Some("AB Biolum Particles"),
+                size: (engine::BIOLUM_PARTICLE_COUNT as u64) * 32,
+                usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            let (ocean_verts, ocean_inds) = engine::generate_biolum_ocean_mesh();
+            let ocean_vb = device.create_buffer(&BufferDescriptor {
+                label: Some("AB Ocean VB"),
+                size: (ocean_verts.len() * std::mem::size_of::<engine::Vertex>()) as u64,
+                usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            queue.write_buffer(&ocean_vb, 0, bytemuck::cast_slice(&ocean_verts));
+            let ocean_ib = device.create_buffer(&BufferDescriptor {
+                label: Some("AB Ocean IB"),
+                size: (ocean_inds.len() * std::mem::size_of::<u32>()) as u64,
+                usage: BufferUsages::INDEX | BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            queue.write_buffer(&ocean_ib, 0, bytemuck::cast_slice(&ocean_inds));
+            let quad_verts = [
+                engine::Vertex {
+                    position: [-0.5, -0.5, 0.0],
+                    normal: [0.0, 0.0, 1.0],
+                    tex_coords: [0.0, 0.0],
+                },
+                engine::Vertex {
+                    position: [0.5, -0.5, 0.0],
+                    normal: [0.0, 0.0, 1.0],
+                    tex_coords: [1.0, 0.0],
+                },
+                engine::Vertex {
+                    position: [0.5, 0.5, 0.0],
+                    normal: [0.0, 0.0, 1.0],
+                    tex_coords: [1.0, 1.0],
+                },
+                engine::Vertex {
+                    position: [-0.5, 0.5, 0.0],
+                    normal: [0.0, 0.0, 1.0],
+                    tex_coords: [0.0, 1.0],
+                },
+            ];
+            let quad_inds: [u32; 6] = [0, 1, 2, 0, 2, 3];
+            let quad_vb = device.create_buffer(&BufferDescriptor {
+                label: Some("AB Quad VB"),
+                size: std::mem::size_of_val(&quad_verts) as u64,
+                usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            queue.write_buffer(&quad_vb, 0, bytemuck::cast_slice(&quad_verts));
+            let quad_ib = device.create_buffer(&BufferDescriptor {
+                label: Some("AB Quad IB"),
+                size: std::mem::size_of_val(&quad_inds) as u64,
+                usage: BufferUsages::INDEX | BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            queue.write_buffer(&quad_ib, 0, bytemuck::cast_slice(&quad_inds));
+
+            let comp_bgl = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
+                label: Some("AB Biolum Comp BGL"),
+                entries: &[
+                    BindGroupLayoutEntry {
+                        binding: 0,
+                        visibility: ShaderStages::COMPUTE,
+                        ty: BindingType::Buffer {
+                            ty: BufferBindingType::Uniform,
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
+                    BindGroupLayoutEntry {
+                        binding: 1,
+                        visibility: ShaderStages::COMPUTE,
+                        ty: BindingType::Buffer {
+                            ty: BufferBindingType::Storage { read_only: false },
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
+                    BindGroupLayoutEntry {
+                        binding: 2,
+                        visibility: ShaderStages::COMPUTE,
+                        ty: BindingType::Buffer {
+                            ty: BufferBindingType::Storage { read_only: true },
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
+                ],
+            });
+            let comp_bg = device.create_bind_group(&BindGroupDescriptor {
+                label: Some("AB Biolum Comp BG"),
+                layout: &comp_bgl,
+                entries: &[
+                    BindGroupEntry {
+                        binding: 0,
+                        resource: uniform_buf.as_entire_binding(),
+                    },
+                    BindGroupEntry {
+                        binding: 1,
+                        resource: particles_buf.as_entire_binding(),
+                    },
+                    BindGroupEntry {
+                        binding: 2,
+                        resource: fluid_vel_a.as_entire_binding(),
+                    },
+                ],
+            });
+            let comp_mod = device.create_shader_module(ShaderModuleDescriptor {
+                label: Some("AB Biolum Comp"),
+                source: ShaderSource::Wgsl(std::borrow::Cow::Owned(resolve(include_str!(
+                    "../src/shaders/biolum_compute.wgsl"
+                )))),
+            });
+            let comp_pl = device.create_pipeline_layout(&PipelineLayoutDescriptor {
+                label: Some("AB Biolum Comp PL"),
+                bind_group_layouts: &[Some(&comp_bgl)],
+                immediate_size: 0,
+            });
+            let comp_pipe = device.create_compute_pipeline(&ComputePipelineDescriptor {
+                label: Some("AB Biolum Comp Pipe"),
+                layout: Some(&comp_pl),
+                module: &comp_mod,
+                entry_point: Some("main"),
+                compilation_options: PipelineCompilationOptions::default(),
+                cache: None,
+            });
+
+            let ren_bgl2 = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
+                label: Some("AB Biolum Ren BGL2"),
+                entries: &[
+                    BindGroupLayoutEntry {
+                        binding: 0,
+                        visibility: ShaderStages::VERTEX | ShaderStages::FRAGMENT,
+                        ty: BindingType::Buffer {
+                            ty: BufferBindingType::Storage { read_only: true },
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
+                    BindGroupLayoutEntry {
+                        binding: 1,
+                        visibility: ShaderStages::FRAGMENT,
+                        ty: BindingType::Buffer {
+                            ty: BufferBindingType::Storage { read_only: true },
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
+                ],
+            });
+            let make_biolum_ren_bg2 = |label: &str, dye_buf: &Buffer| {
+                device.create_bind_group(&BindGroupDescriptor {
+                    label: Some(label),
+                    layout: &ren_bgl2,
+                    entries: &[
+                        BindGroupEntry {
+                            binding: 0,
+                            resource: particles_buf.as_entire_binding(),
+                        },
+                        BindGroupEntry {
+                            binding: 1,
+                            resource: dye_buf.as_entire_binding(),
+                        },
+                    ],
+                })
+            };
+            let ren_bg2_a = make_biolum_ren_bg2("AB Biolum Ren BG2 A", &fluid_dye_a);
+            let ren_bg2_b = make_biolum_ren_bg2("AB Biolum Ren BG2 B", &fluid_dye_b);
+            let vis_mod = device.create_shader_module(ShaderModuleDescriptor {
+                label: Some("AB Biolum Vis"),
+                source: ShaderSource::Wgsl(std::borrow::Cow::Owned(resolve(include_str!(
+                    "../src/shaders/vis_bioluminescence.wgsl"
+                )))),
+            });
+            let bg_pl = device.create_pipeline_layout(&PipelineLayoutDescriptor {
+                label: Some("AB Biolum BG PL"),
+                bind_group_layouts: &[Some(&base_bgl), Some(&cam_bgl)],
+                immediate_size: 0,
+            });
+            let pt_pl = device.create_pipeline_layout(&PipelineLayoutDescriptor {
+                label: Some("AB Biolum Pt PL"),
+                bind_group_layouts: &[Some(&base_bgl), Some(&cam_bgl), Some(&ren_bgl2)],
+                immediate_size: 0,
+            });
+            let bg_pipe = device.create_render_pipeline(&RenderPipelineDescriptor {
+                label: Some("AB Biolum BG"),
+                layout: Some(&bg_pl),
+                vertex: VertexState {
+                    module: &vis_mod,
+                    entry_point: Some("vs_bg"),
+                    buffers: &[],
+                    compilation_options: PipelineCompilationOptions::default(),
+                },
+                fragment: Some(FragmentState {
+                    module: &vis_mod,
+                    entry_point: Some("fs_bg"),
+                    targets: &[Some(ColorTargetState {
+                        format: TextureFormat::Rgba8Unorm,
+                        blend: Some(BlendState::REPLACE),
+                        write_mask: ColorWrites::ALL,
+                    })],
+                    compilation_options: PipelineCompilationOptions::default(),
+                }),
+                primitive: PrimitiveState::default(),
+                depth_stencil: Some(DepthStencilState {
+                    format: TextureFormat::Depth32Float,
+                    depth_write_enabled: Some(true),
+                    depth_compare: Some(CompareFunction::Always),
+                    stencil: StencilState::default(),
+                    bias: DepthBiasState::default(),
+                }),
+                multisample: MultisampleState::default(),
+                multiview_mask: None,
+                cache: None,
+            });
+            let ocean_pipe = device.create_render_pipeline(&RenderPipelineDescriptor {
+                label: Some("AB Biolum Ocean"),
+                layout: Some(&pt_pl),
+                vertex: VertexState {
+                    module: &vis_mod,
+                    entry_point: Some("vs_ocean"),
+                    buffers: &[Some(engine::Vertex::desc())],
+                    compilation_options: PipelineCompilationOptions::default(),
+                },
+                fragment: Some(FragmentState {
+                    module: &vis_mod,
+                    entry_point: Some("fs_ocean"),
+                    targets: &[Some(ColorTargetState {
+                        format: TextureFormat::Rgba8Unorm,
+                        blend: Some(BlendState::REPLACE),
+                        write_mask: ColorWrites::ALL,
+                    })],
+                    compilation_options: PipelineCompilationOptions::default(),
+                }),
+                primitive: PrimitiveState::default(),
+                depth_stencil: Some(DepthStencilState {
+                    format: TextureFormat::Depth32Float,
+                    depth_write_enabled: Some(true),
+                    depth_compare: Some(CompareFunction::LessEqual),
+                    stencil: StencilState::default(),
+                    bias: DepthBiasState::default(),
+                }),
+                multisample: MultisampleState::default(),
+                multiview_mask: None,
+                cache: None,
+            });
+            let pt_pipe = device.create_render_pipeline(&RenderPipelineDescriptor {
+                label: Some("AB Biolum Pt"),
+                layout: Some(&pt_pl),
+                vertex: VertexState {
+                    module: &vis_mod,
+                    entry_point: Some("vs_main_3d"),
+                    buffers: &[Some(engine::Vertex::desc())],
+                    compilation_options: PipelineCompilationOptions::default(),
+                },
+                fragment: Some(FragmentState {
+                    module: &vis_mod,
+                    entry_point: Some("fs_main"),
+                    targets: &[Some(ColorTargetState {
+                        format: TextureFormat::Rgba8Unorm,
+                        blend: Some(BlendState {
+                            color: BlendComponent {
+                                src_factor: BlendFactor::One,
+                                dst_factor: BlendFactor::One,
+                                operation: BlendOperation::Add,
+                            },
+                            alpha: BlendComponent::OVER,
+                        }),
+                        write_mask: ColorWrites::ALL,
+                    })],
+                    compilation_options: PipelineCompilationOptions::default(),
+                }),
+                primitive: PrimitiveState::default(),
+                depth_stencil: Some(DepthStencilState {
+                    format: TextureFormat::Depth32Float,
+                    depth_write_enabled: Some(false),
+                    depth_compare: Some(CompareFunction::LessEqual),
+                    stencil: StencilState::default(),
+                    bias: DepthBiasState::default(),
+                }),
+                multisample: MultisampleState::default(),
+                multiview_mask: None,
+                cache: None,
+            });
+
+            let mut sim = engine::FluidScoreSimState::default();
+            let mut dye_ping = true;
+            clear_fluid_pool(&mut sim, &mut dye_ping);
+            for f in 0..total_frames {
+                let (spec, ch_vus, _, mut u) = make_audio_frame(f);
+                u.mode = 20;
+                step_fluid_frame(
+                    &fluid_fx_pipes,
+                    engine::FluidEffectMode::BiolumOcean,
+                    &mut sim,
+                    &mut dye_ping,
+                    &spec,
+                    &ch_vus,
+                    u.smooth_time,
+                    f > 0,
+                );
+                queue.write_buffer(&uniform_buf, 0, bytemuck::cast_slice(&[u]));
+                let mut enc = device.create_command_encoder(&CommandEncoderDescriptor {
+                    label: Some("AB Biolum Step"),
+                });
+                {
+                    let mut cp = enc.begin_compute_pass(&ComputePassDescriptor {
+                        label: Some("AB Biolum CP"),
+                        timestamp_writes: None,
+                    });
+                    cp.set_pipeline(&comp_pipe);
+                    cp.set_bind_group(0, Some(&comp_bg), &[]);
+                    cp.dispatch_workgroups(engine::BIOLUM_WORKGROUPS, 1, 1);
+                }
+                queue.submit(Some(enc.finish()));
+            }
+            let ren_bg2_active = if dye_ping { &ren_bg2_a } else { &ren_bg2_b };
+
+            let t_final = ((total_frames - 1) as f32 + 0.5) * dt;
+            for (top_down, fname) in [(false, "02_biolum_persp.png"), (true, "03_biolum_topdown.png")] {
+                let (eye, target, up) = engine::compute_biolum_camera(t_final as f64, top_down);
+                let cam_u = engine::CameraUniforms {
+                    view_matrix: glam::Mat4::look_at_rh(eye, target, up).to_cols_array_2d(),
+                    proj_matrix: glam::Mat4::perspective_rh_gl(
+                        48.0_f32.to_radians(),
+                        aspect,
+                        0.1,
+                        1000.0,
+                    )
+                    .to_cols_array_2d(),
+                };
+                queue.write_buffer(&camera_buf, 0, bytemuck::cast_slice(&[cam_u]));
+                let mut enc = device.create_command_encoder(&CommandEncoderDescriptor {
+                    label: Some("AB Biolum Ren"),
+                });
+                {
+                    let mut rp = enc.begin_render_pass(&RenderPassDescriptor {
+                        label: Some("AB Biolum RP"),
+                        color_attachments: &[Some(RenderPassColorAttachment {
+                            view: &color_view,
+                            resolve_target: None,
+                            depth_slice: None,
+                            ops: Operations {
+                                load: LoadOp::Clear(Color::BLACK),
+                                store: StoreOp::Store,
+                            },
+                        })],
+                        depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
+                            view: &depth_view,
+                            depth_ops: Some(Operations {
+                                load: LoadOp::Clear(1.0),
+                                store: StoreOp::Store,
+                            }),
+                            stencil_ops: None,
+                        }),
+                        timestamp_writes: None,
+                        occlusion_query_set: None,
+                        multiview_mask: None,
+                    });
+                    rp.set_pipeline(&bg_pipe);
+                    rp.set_bind_group(0, &base_bg, &[]);
+                    rp.set_bind_group(1, &cam_bg, &[]);
+                    rp.draw(0..3, 0..1);
+
+                    rp.set_pipeline(&ocean_pipe);
+                    rp.set_bind_group(0, &base_bg, &[]);
+                    rp.set_bind_group(1, &cam_bg, &[]);
+                    rp.set_bind_group(2, ren_bg2_active, &[]);
+                    rp.set_vertex_buffer(0, ocean_vb.slice(..));
+                    rp.set_index_buffer(ocean_ib.slice(..), IndexFormat::Uint32);
+                    rp.draw_indexed(0..ocean_inds.len() as u32, 0, 0..1);
+
+                    rp.set_pipeline(&pt_pipe);
+                    rp.set_bind_group(0, &base_bg, &[]);
+                    rp.set_bind_group(1, &cam_bg, &[]);
+                    rp.set_bind_group(2, ren_bg2_active, &[]);
+                    rp.set_vertex_buffer(0, quad_vb.slice(..));
+                    rp.set_index_buffer(quad_ib.slice(..), IndexFormat::Uint32);
+                    rp.draw_indexed(0..6, 0, 0..engine::BIOLUM_PARTICLE_COUNT);
+                }
+                queue.submit(Some(enc.finish()));
+                save_capture(fname);
+            }
+        }
+
+        // ------------------------------------------------------------------
+        // 4. 3D Glass Water Lyrics (ID 23) — FLIP Water + Splash
+        // ------------------------------------------------------------------
+        {
+            let flip_particles = device.create_buffer(&BufferDescriptor {
+                label: Some("AB FLIP Particles"),
+                size: 65536 * 32,
+                usage: BufferUsages::STORAGE,
+                mapped_at_creation: false,
+            });
+            let flip_accum = device.create_buffer(&BufferDescriptor {
+                label: Some("AB FLIP Accum"),
+                size: 131072 * 16,
+                usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            let flip_vel_new = device.create_buffer(&BufferDescriptor {
+                label: Some("AB FLIP Vel New"),
+                size: 131072 * 16,
+                usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            let flip_vel_old = device.create_buffer(&BufferDescriptor {
+                label: Some("AB FLIP Vel Old"),
+                size: 131072 * 16,
+                usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            let flip_p0 = device.create_buffer(&BufferDescriptor {
+                label: Some("AB FLIP P0"),
+                size: 131072 * 4,
+                usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            let flip_p1 = device.create_buffer(&BufferDescriptor {
+                label: Some("AB FLIP P1"),
+                size: 131072 * 4,
+                usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            let flip_rgrid = device.create_buffer(&BufferDescriptor {
+                label: Some("AB FLIP Render Grid"),
+                size: 512 * 512 * 4,
+                usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            let splash_compact = device.create_buffer(&BufferDescriptor {
+                label: Some("AB Splash Compact"),
+                size: (8 + 65536) * 4,
+                usage: BufferUsages::STORAGE | BufferUsages::COPY_SRC | BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            let splash_indirect = device.create_buffer(&BufferDescriptor {
+                label: Some("AB Splash Indirect"),
+                size: 20,
+                usage: BufferUsages::INDIRECT | BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+
+            let flip_comp_bgl = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
+                label: Some("AB FLIP Comp BGL"),
+                entries: &[
+                    BindGroupLayoutEntry {
+                        binding: 0,
+                        visibility: ShaderStages::COMPUTE,
+                        ty: BindingType::Buffer {
+                            ty: BufferBindingType::Uniform,
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
+                    BindGroupLayoutEntry {
+                        binding: 1,
+                        visibility: ShaderStages::COMPUTE,
+                        ty: BindingType::Buffer {
+                            ty: BufferBindingType::Storage { read_only: false },
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
+                    BindGroupLayoutEntry {
+                        binding: 2,
+                        visibility: ShaderStages::COMPUTE,
+                        ty: BindingType::Buffer {
+                            ty: BufferBindingType::Storage { read_only: false },
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
+                    BindGroupLayoutEntry {
+                        binding: 3,
+                        visibility: ShaderStages::COMPUTE,
+                        ty: BindingType::Buffer {
+                            ty: BufferBindingType::Storage { read_only: false },
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
+                    BindGroupLayoutEntry {
+                        binding: 4,
+                        visibility: ShaderStages::COMPUTE,
+                        ty: BindingType::Buffer {
+                            ty: BufferBindingType::Storage { read_only: false },
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
+                    BindGroupLayoutEntry {
+                        binding: 5,
+                        visibility: ShaderStages::COMPUTE,
+                        ty: BindingType::Buffer {
+                            ty: BufferBindingType::Storage { read_only: false },
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
+                    BindGroupLayoutEntry {
+                        binding: 6,
+                        visibility: ShaderStages::COMPUTE,
+                        ty: BindingType::Buffer {
+                            ty: BufferBindingType::Storage { read_only: false },
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
+                    BindGroupLayoutEntry {
+                        binding: 7,
+                        visibility: ShaderStages::COMPUTE,
+                        ty: BindingType::Buffer {
+                            ty: BufferBindingType::Storage { read_only: false },
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
+                    BindGroupLayoutEntry {
+                        binding: 8,
+                        visibility: ShaderStages::COMPUTE,
+                        ty: BindingType::Buffer {
+                            ty: BufferBindingType::Storage { read_only: false },
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
+                ],
+            });
+            let flip_comp_bg = device.create_bind_group(&BindGroupDescriptor {
+                label: Some("AB FLIP Comp BG"),
+                layout: &flip_comp_bgl,
+                entries: &[
+                    BindGroupEntry {
+                        binding: 0,
+                        resource: uniform_buf.as_entire_binding(),
+                    },
+                    BindGroupEntry {
+                        binding: 1,
+                        resource: flip_particles.as_entire_binding(),
+                    },
+                    BindGroupEntry {
+                        binding: 2,
+                        resource: flip_accum.as_entire_binding(),
+                    },
+                    BindGroupEntry {
+                        binding: 3,
+                        resource: flip_vel_new.as_entire_binding(),
+                    },
+                    BindGroupEntry {
+                        binding: 4,
+                        resource: flip_vel_old.as_entire_binding(),
+                    },
+                    BindGroupEntry {
+                        binding: 5,
+                        resource: flip_p0.as_entire_binding(),
+                    },
+                    BindGroupEntry {
+                        binding: 6,
+                        resource: flip_p1.as_entire_binding(),
+                    },
+                    BindGroupEntry {
+                        binding: 7,
+                        resource: flip_rgrid.as_entire_binding(),
+                    },
+                    BindGroupEntry {
+                        binding: 8,
+                        resource: splash_compact.as_entire_binding(),
+                    },
+                ],
+            });
+            let flip_comp_mod = device.create_shader_module(ShaderModuleDescriptor {
+                label: Some("AB FLIP Comp Mod"),
+                source: ShaderSource::Wgsl(std::borrow::Cow::Owned(resolve(include_str!(
+                    "../src/shaders/flip_water_compute.wgsl"
+                )))),
+            });
+            let flip_comp_pl = device.create_pipeline_layout(&PipelineLayoutDescriptor {
+                label: Some("AB FLIP Comp PL"),
+                bind_group_layouts: &[Some(&flip_comp_bgl)],
+                immediate_size: 0,
+            });
+            let mk_flip_cp = |ep: &str| {
+                device.create_compute_pipeline(&ComputePipelineDescriptor {
+                    label: Some(ep),
+                    layout: Some(&flip_comp_pl),
+                    module: &flip_comp_mod,
+                    entry_point: Some(ep),
+                    compilation_options: PipelineCompilationOptions::default(),
+                    cache: None,
+                })
+            };
+            let flip_clear = mk_flip_cp("cs_clear");
+            let flip_clear_ren = mk_flip_cp("cs_clear_render");
+            let flip_p2g = mk_flip_cp("cs_p2g");
+            let flip_forces = mk_flip_cp("cs_grid_forces");
+            let flip_div = mk_flip_cp("cs_divergence");
+            let flip_p01 = mk_flip_cp("cs_pressure_0_to_1");
+            let flip_p10 = mk_flip_cp("cs_pressure_1_to_0");
+            let flip_proj = mk_flip_cp("cs_grid_project");
+            let flip_g2p = mk_flip_cp("cs_g2p_advect_splat");
+
+            let flip_ren_bgl = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
+                label: Some("AB FLIP Ren BGL"),
+                entries: &[
+                    BindGroupLayoutEntry {
+                        binding: 0,
+                        visibility: ShaderStages::VERTEX | ShaderStages::FRAGMENT,
+                        ty: BindingType::Buffer {
+                            ty: BufferBindingType::Storage { read_only: true },
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
+                    BindGroupLayoutEntry {
+                        binding: 1,
+                        visibility: ShaderStages::VERTEX | ShaderStages::FRAGMENT,
+                        ty: BindingType::Buffer {
+                            ty: BufferBindingType::Storage { read_only: true },
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
+                    BindGroupLayoutEntry {
+                        binding: 2,
+                        visibility: ShaderStages::VERTEX | ShaderStages::FRAGMENT,
+                        ty: BindingType::Buffer {
+                            ty: BufferBindingType::Storage { read_only: true },
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
+                ],
+            });
+            let flip_ren_bg = device.create_bind_group(&BindGroupDescriptor {
+                label: Some("AB FLIP Ren BG"),
+                layout: &flip_ren_bgl,
+                entries: &[
+                    BindGroupEntry {
+                        binding: 0,
+                        resource: flip_rgrid.as_entire_binding(),
+                    },
+                    BindGroupEntry {
+                        binding: 1,
+                        resource: flip_particles.as_entire_binding(),
+                    },
+                    BindGroupEntry {
+                        binding: 2,
+                        resource: splash_compact.as_entire_binding(),
+                    },
+                ],
+            });
+            let lyrics_pl = device.create_pipeline_layout(&PipelineLayoutDescriptor {
+                label: Some("AB Lyrics PL"),
+                bind_group_layouts: &[Some(&base_bgl), Some(&flip_ren_bgl), Some(&cam_bgl)],
+                immediate_size: 0,
+            });
+            let lyrics_mod = device.create_shader_module(ShaderModuleDescriptor {
+                label: Some("AB Lyrics Mod"),
+                source: ShaderSource::Wgsl(std::borrow::Cow::Owned(resolve(include_str!(
+                    "../src/shaders/vis_lyrics.wgsl"
+                )))),
+            });
+            let lyrics_pipe = device.create_render_pipeline(&RenderPipelineDescriptor {
+                label: Some("AB Lyrics Pipe"),
+                layout: Some(&lyrics_pl),
+                vertex: VertexState {
+                    module: &lyrics_mod,
+                    entry_point: Some("vs_main_3d"),
+                    buffers: &[Some(engine::Vertex::desc())],
+                    compilation_options: PipelineCompilationOptions::default(),
+                },
+                fragment: Some(FragmentState {
+                    module: &lyrics_mod,
+                    entry_point: Some("fs_main"),
+                    targets: &[Some(ColorTargetState {
+                        format: TextureFormat::Rgba8Unorm,
+                        blend: Some(BlendState::REPLACE),
+                        write_mask: ColorWrites::ALL,
+                    })],
+                    compilation_options: PipelineCompilationOptions::default(),
+                }),
+                primitive: PrimitiveState::default(),
+                depth_stencil: Some(DepthStencilState {
+                    format: TextureFormat::Depth32Float,
+                    depth_write_enabled: Some(true),
+                    depth_compare: Some(CompareFunction::LessEqual),
+                    stencil: StencilState::default(),
+                    bias: DepthBiasState::default(),
+                }),
+                multisample: MultisampleState::default(),
+                multiview_mask: None,
+                cache: None,
+            });
+            let splash_mod = device.create_shader_module(ShaderModuleDescriptor {
+                label: Some("AB Splash Mod"),
+                source: ShaderSource::Wgsl(std::borrow::Cow::Owned(resolve(include_str!(
+                    "../src/shaders/vis_water_splash.wgsl"
+                )))),
+            });
+            let splash_pipe = device.create_render_pipeline(&RenderPipelineDescriptor {
+                label: Some("AB Splash Pipe"),
+                layout: Some(&lyrics_pl),
+                vertex: VertexState {
+                    module: &splash_mod,
+                    entry_point: Some("vs_splash"),
+                    buffers: &[Some(engine::Vertex::desc())],
+                    compilation_options: PipelineCompilationOptions::default(),
+                },
+                fragment: Some(FragmentState {
+                    module: &splash_mod,
+                    entry_point: Some("fs_splash"),
+                    targets: &[Some(ColorTargetState {
+                        format: TextureFormat::Rgba8Unorm,
+                        blend: Some(BlendState::ALPHA_BLENDING),
+                        write_mask: ColorWrites::ALL,
+                    })],
+                    compilation_options: PipelineCompilationOptions::default(),
+                }),
+                primitive: PrimitiveState::default(),
+                depth_stencil: Some(DepthStencilState {
+                    format: TextureFormat::Depth32Float,
+                    depth_write_enabled: Some(false),
+                    depth_compare: Some(CompareFunction::LessEqual),
+                    stencil: StencilState::default(),
+                    bias: DepthBiasState::default(),
+                }),
+                multisample: MultisampleState::default(),
+                multiview_mask: None,
+                cache: None,
+            });
+
+            let (lyrics_verts, lyrics_inds) = engine::generate_glass_lyrics_mesh("FLUID");
+            let lyrics_vb = device.create_buffer(&BufferDescriptor {
+                label: Some("AB Lyrics VB"),
+                size: (lyrics_verts.len() * std::mem::size_of::<engine::Vertex>()) as u64,
+                usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            queue.write_buffer(&lyrics_vb, 0, bytemuck::cast_slice(&lyrics_verts));
+            let lyrics_ib = device.create_buffer(&BufferDescriptor {
+                label: Some("AB Lyrics IB"),
+                size: (lyrics_inds.len() * std::mem::size_of::<u32>()) as u64,
+                usage: BufferUsages::INDEX | BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            queue.write_buffer(&lyrics_ib, 0, bytemuck::cast_slice(&lyrics_inds));
+
+            let splash_quad_verts = [
+                engine::Vertex {
+                    position: [-0.5, -0.5, 0.0],
+                    normal: [0.0, 0.0, 1.0],
+                    tex_coords: [0.0, 0.0],
+                },
+                engine::Vertex {
+                    position: [0.5, -0.5, 0.0],
+                    normal: [0.0, 0.0, 1.0],
+                    tex_coords: [1.0, 0.0],
+                },
+                engine::Vertex {
+                    position: [0.5, 0.5, 0.0],
+                    normal: [0.0, 0.0, 1.0],
+                    tex_coords: [1.0, 1.0],
+                },
+                engine::Vertex {
+                    position: [-0.5, 0.5, 0.0],
+                    normal: [0.0, 0.0, 1.0],
+                    tex_coords: [0.0, 1.0],
+                },
+            ];
+            let splash_quad_inds: [u32; 6] = [0, 1, 2, 0, 2, 3];
+            let sq_vb = device.create_buffer(&BufferDescriptor {
+                label: Some("AB SQ VB"),
+                size: std::mem::size_of_val(&splash_quad_verts) as u64,
+                usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            queue.write_buffer(&sq_vb, 0, bytemuck::cast_slice(&splash_quad_verts));
+            let sq_ib = device.create_buffer(&BufferDescriptor {
+                label: Some("AB SQ IB"),
+                size: std::mem::size_of_val(&splash_quad_inds) as u64,
+                usage: BufferUsages::INDEX | BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            queue.write_buffer(&sq_ib, 0, bytemuck::cast_slice(&splash_quad_inds));
+
+            let slam_start_frame = total_frames.saturating_sub(40);
+            for f in 0..total_frames {
+                let (spec, _, _, mut u) = make_audio_frame(f);
+                u.mode = 23;
+                let slam_t = if f < slam_start_frame {
+                    1.0 + (f as f32) * dt
+                } else {
+                    ((f - slam_start_frame) as f32) * dt
+                };
+                let bass = (spec[1..5].iter().copied().fold(0.0_f32, f32::max) / 65.0).clamp(0.0, 1.5);
+                let slam_y = if slam_t < 0.28 {
+                    let tn = (slam_t / 0.28).clamp(0.0, 1.0);
+                    3.5 * (1.0 - tn * tn)
+                } else {
+                    let dti = slam_t - 0.28;
+                    -0.32 * (-3.6 * dti).exp() * (9.5 * dti).cos() + bass * 0.03
+                };
+                u.fire_heat[0] = slam_t;
+                u.fire_heat[1] = slam_y;
+                u.fire_heat[2] = 0.55;
+                u.fire_heat[3] = 5.0;
+                u.fire_heat[4] = 3.0;
+                u.fire_heat[5] = 0.0;
+                u.fire_heat[6] = bass;
+                u.fire_heat[7] = 1.6;
+                queue.write_buffer(&uniform_buf, 0, bytemuck::cast_slice(&[u]));
+
+                let mut enc = device.create_command_encoder(&CommandEncoderDescriptor {
+                    label: Some("AB FLIP Step"),
+                });
+                {
+                    let mut cp = enc.begin_compute_pass(&ComputePassDescriptor {
+                        label: Some("AB FLIP CP"),
+                        timestamp_writes: None,
+                    });
+                    cp.set_bind_group(0, Some(&flip_comp_bg), &[]);
+                    cp.set_pipeline(&flip_clear);
+                    cp.dispatch_workgroups(512, 1, 1);
+                    cp.set_pipeline(&flip_clear_ren);
+                    cp.dispatch_workgroups(1024, 1, 1);
+                    cp.set_pipeline(&flip_p2g);
+                    cp.dispatch_workgroups(256, 1, 1);
+                    cp.set_pipeline(&flip_forces);
+                    cp.dispatch_workgroups(512, 1, 1);
+                    cp.set_pipeline(&flip_div);
+                    cp.dispatch_workgroups(512, 1, 1);
+                    for _ in 0..8 {
+                        cp.set_pipeline(&flip_p01);
+                        cp.dispatch_workgroups(512, 1, 1);
+                        cp.set_pipeline(&flip_p10);
+                        cp.dispatch_workgroups(512, 1, 1);
+                    }
+                    cp.set_pipeline(&flip_proj);
+                    cp.dispatch_workgroups(512, 1, 1);
+                    cp.set_pipeline(&flip_g2p);
+                    cp.dispatch_workgroups(256, 1, 1);
+                }
+                if f == total_frames - 1 {
+                    enc.copy_buffer_to_buffer(&splash_compact, 0, &splash_indirect, 0, 20);
+                }
+                queue.submit(Some(enc.finish()));
+            }
+
+            let lyrics_scale = (2.2 / aspect).max(1.0);
+            let cam_u = engine::CameraUniforms {
+                view_matrix: glam::Mat4::look_at_rh(
+                    glam::Vec3::new(0.0, 0.45 + 0.95 * lyrics_scale, 4.2 * lyrics_scale),
+                    glam::Vec3::new(0.0, 0.45, 0.0),
+                    glam::Vec3::Y,
+                )
+                .to_cols_array_2d(),
+                proj_matrix: glam::Mat4::perspective_rh_gl(
+                    48.0_f32.to_radians(),
+                    aspect,
+                    0.1,
+                    1000.0,
+                )
+                .to_cols_array_2d(),
+            };
+            queue.write_buffer(&camera_buf, 0, bytemuck::cast_slice(&[cam_u]));
+
+            let mut enc = device.create_command_encoder(&CommandEncoderDescriptor {
+                label: Some("AB Lyrics Ren"),
+            });
+            {
+                let mut rp = enc.begin_render_pass(&RenderPassDescriptor {
+                    label: Some("AB Lyrics RP"),
+                    color_attachments: &[Some(RenderPassColorAttachment {
+                        view: &color_view,
+                        resolve_target: None,
+                        depth_slice: None,
+                        ops: Operations {
+                            load: LoadOp::Clear(Color::BLACK),
+                            store: StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
+                        view: &depth_view,
+                        depth_ops: Some(Operations {
+                            load: LoadOp::Clear(1.0),
+                            store: StoreOp::Store,
+                        }),
+                        stencil_ops: None,
+                    }),
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                    multiview_mask: None,
+                });
+                rp.set_pipeline(&lyrics_pipe);
+                rp.set_bind_group(0, &base_bg, &[]);
+                rp.set_bind_group(1, &flip_ren_bg, &[]);
+                rp.set_bind_group(2, &cam_bg, &[]);
+                rp.set_vertex_buffer(0, lyrics_vb.slice(..));
+                rp.set_index_buffer(lyrics_ib.slice(..), IndexFormat::Uint32);
+                rp.draw_indexed(0..lyrics_inds.len() as u32, 0, 0..1);
+
+                rp.set_pipeline(&splash_pipe);
+                rp.set_vertex_buffer(0, sq_vb.slice(..));
+                rp.set_index_buffer(sq_ib.slice(..), IndexFormat::Uint32);
+                rp.draw_indexed_indirect(&splash_indirect, 0);
+            }
+            queue.submit(Some(enc.finish()));
+            save_capture("04_lyrics_water.png");
+        }
+
+        // ------------------------------------------------------------------
+        // 5. Neon Acoustic Studio (ID 31)
+        // ------------------------------------------------------------------
+        {
+            const VOXELS: u64 = 64 * 32 * 64;
+            let wave_a = device.create_buffer(&BufferDescriptor {
+                label: Some("AB Wave A"),
+                size: VOXELS * 16,
+                usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            let wave_b = device.create_buffer(&BufferDescriptor {
+                label: Some("AB Wave B"),
+                size: VOXELS * 16,
+                usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            let packed_vol = device.create_buffer(&BufferDescriptor {
+                label: Some("AB Packed Vol"),
+                size: VOXELS * 4,
+                usage: BufferUsages::STORAGE | BufferUsages::COPY_SRC | BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            let smoke_a = device.create_buffer(&BufferDescriptor {
+                label: Some("AB Smoke A"),
+                size: VOXELS * 16,
+                usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            let smoke_b = device.create_buffer(&BufferDescriptor {
+                label: Some("AB Smoke B"),
+                size: VOXELS * 16,
+                usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            let packed_smoke = device.create_buffer(&BufferDescriptor {
+                label: Some("AB Packed Smoke"),
+                size: VOXELS * 4,
+                usage: BufferUsages::STORAGE | BufferUsages::COPY_SRC | BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            let vol_tex = device.create_texture(&TextureDescriptor {
+                label: Some("AB Acoustic Vol Tex"),
+                size: Extent3d {
+                    width: 64,
+                    height: 32,
+                    depth_or_array_layers: 64,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: TextureDimension::D3,
+                format: TextureFormat::Rgba8Unorm,
+                usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
+                view_formats: &[],
+            });
+            let vol_view = vol_tex.create_view(&TextureViewDescriptor::default());
+            let smoke_tex = device.create_texture(&TextureDescriptor {
+                label: Some("AB Acoustic Smoke Tex"),
+                size: Extent3d {
+                    width: 64,
+                    height: 32,
+                    depth_or_array_layers: 64,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: TextureDimension::D3,
+                format: TextureFormat::Rgba8Unorm,
+                usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
+                view_formats: &[],
+            });
+            let smoke_view = smoke_tex.create_view(&TextureViewDescriptor::default());
+            let vol_samp = device.create_sampler(&SamplerDescriptor {
+                label: Some("AB Vol Sampler"),
+                mag_filter: FilterMode::Linear,
+                min_filter: FilterMode::Linear,
+                ..Default::default()
+            });
+            let comp_bgl = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
+                label: Some("AB Studio Comp BGL"),
+                entries: &[
+                    BindGroupLayoutEntry {
+                        binding: 0,
+                        visibility: ShaderStages::COMPUTE,
+                        ty: BindingType::Buffer {
+                            ty: BufferBindingType::Uniform,
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
+                    BindGroupLayoutEntry {
+                        binding: 1,
+                        visibility: ShaderStages::COMPUTE,
+                        ty: BindingType::Buffer {
+                            ty: BufferBindingType::Storage { read_only: false },
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
+                    BindGroupLayoutEntry {
+                        binding: 2,
+                        visibility: ShaderStages::COMPUTE,
+                        ty: BindingType::Buffer {
+                            ty: BufferBindingType::Storage { read_only: false },
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
+                    BindGroupLayoutEntry {
+                        binding: 3,
+                        visibility: ShaderStages::COMPUTE,
+                        ty: BindingType::Buffer {
+                            ty: BufferBindingType::Storage { read_only: false },
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
+                    BindGroupLayoutEntry {
+                        binding: 4,
+                        visibility: ShaderStages::COMPUTE,
+                        ty: BindingType::Buffer {
+                            ty: BufferBindingType::Storage { read_only: false },
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
+                    BindGroupLayoutEntry {
+                        binding: 5,
+                        visibility: ShaderStages::COMPUTE,
+                        ty: BindingType::Buffer {
+                            ty: BufferBindingType::Storage { read_only: false },
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
+                    BindGroupLayoutEntry {
+                        binding: 6,
+                        visibility: ShaderStages::COMPUTE,
+                        ty: BindingType::Buffer {
+                            ty: BufferBindingType::Storage { read_only: false },
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
+                ],
+            });
+            let comp_bg = device.create_bind_group(&BindGroupDescriptor {
+                label: Some("AB Studio Comp BG"),
+                layout: &comp_bgl,
+                entries: &[
+                    BindGroupEntry {
+                        binding: 0,
+                        resource: uniform_buf.as_entire_binding(),
+                    },
+                    BindGroupEntry {
+                        binding: 1,
+                        resource: wave_a.as_entire_binding(),
+                    },
+                    BindGroupEntry {
+                        binding: 2,
+                        resource: wave_b.as_entire_binding(),
+                    },
+                    BindGroupEntry {
+                        binding: 3,
+                        resource: packed_vol.as_entire_binding(),
+                    },
+                    BindGroupEntry {
+                        binding: 4,
+                        resource: smoke_a.as_entire_binding(),
+                    },
+                    BindGroupEntry {
+                        binding: 5,
+                        resource: smoke_b.as_entire_binding(),
+                    },
+                    BindGroupEntry {
+                        binding: 6,
+                        resource: packed_smoke.as_entire_binding(),
+                    },
+                ],
+            });
+            let comp_mod = device.create_shader_module(ShaderModuleDescriptor {
+                label: Some("AB Studio Comp Mod"),
+                source: ShaderSource::Wgsl(std::borrow::Cow::Owned(resolve(include_str!(
+                    "../src/shaders/acoustic_wave_compute.wgsl"
+                )))),
+            });
+            let comp_pl = device.create_pipeline_layout(&PipelineLayoutDescriptor {
+                label: Some("AB Studio Comp PL"),
+                bind_group_layouts: &[Some(&comp_bgl)],
+                immediate_size: 0,
+            });
+            let clear_p = device.create_compute_pipeline(&ComputePipelineDescriptor {
+                label: Some("AB Studio Clear"),
+                layout: Some(&comp_pl),
+                module: &comp_mod,
+                entry_point: Some("cs_clear_waves"),
+                compilation_options: PipelineCompilationOptions::default(),
+                cache: None,
+            });
+            let step_ab_p = device.create_compute_pipeline(&ComputePipelineDescriptor {
+                label: Some("AB Studio Step AB"),
+                layout: Some(&comp_pl),
+                module: &comp_mod,
+                entry_point: Some("cs_step_ab"),
+                compilation_options: PipelineCompilationOptions::default(),
+                cache: None,
+            });
+            let step_ba_p = device.create_compute_pipeline(&ComputePipelineDescriptor {
+                label: Some("AB Studio Step BA"),
+                layout: Some(&comp_pl),
+                module: &comp_mod,
+                entry_point: Some("cs_step_ba"),
+                compilation_options: PipelineCompilationOptions::default(),
+                cache: None,
+            });
+            let step_smoke_ab_p = device.create_compute_pipeline(&ComputePipelineDescriptor {
+                label: Some("AB Studio Step Smoke AB"),
+                layout: Some(&comp_pl),
+                module: &comp_mod,
+                entry_point: Some("cs_step_smoke_ab"),
+                compilation_options: PipelineCompilationOptions::default(),
+                cache: None,
+            });
+            let step_smoke_ba_p = device.create_compute_pipeline(&ComputePipelineDescriptor {
+                label: Some("AB Studio Step Smoke BA"),
+                layout: Some(&comp_pl),
+                module: &comp_mod,
+                entry_point: Some("cs_step_smoke_ba"),
+                compilation_options: PipelineCompilationOptions::default(),
+                cache: None,
+            });
+
+            let mut ch_phases = [0.0_f32; 32];
+            let mut spatial_env = [0.0_f32; 16];
+            for f in 0..total_frames {
+                let (spec, _, raw_audio, mut u) = make_audio_frame(f);
+                u.mode = 31;
+                engine::VulkanEngine::extract_acoustic_wave_phases(
+                    &mut ch_phases,
+                    &raw_audio,
+                    &spec,
+                    &u.spatial_channels,
+                    u.num_spatial_channels,
+                    dt,
+                    true,
+                    u.smooth_time,
+                );
+                engine::VulkanEngine::step_neon_speaker_envelopes(
+                    &mut spatial_env,
+                    &u.spatial_channels,
+                    dt,
+                );
+                u.spatial_channels = spatial_env;
+                u.channel_phases = ch_phases;
+                queue.write_buffer(&uniform_buf, 0, bytemuck::cast_slice(&[u]));
+
+                let mut enc = device.create_command_encoder(&CommandEncoderDescriptor {
+                    label: Some("AB Studio Step"),
+                });
+                {
+                    let mut cp = enc.begin_compute_pass(&ComputePassDescriptor {
+                        label: Some("AB Studio CP"),
+                        timestamp_writes: None,
+                    });
+                    cp.set_bind_group(0, Some(&comp_bg), &[]);
+                    if f == 0 {
+                        cp.set_pipeline(&clear_p);
+                        cp.dispatch_workgroups(8, 8, 16);
+                    }
+                    cp.set_pipeline(&step_ab_p);
+                    cp.dispatch_workgroups(8, 8, 16);
+                    cp.set_pipeline(&step_ba_p);
+                    cp.dispatch_workgroups(8, 8, 16);
+                    cp.set_pipeline(if f % 2 == 0 {
+                        &step_smoke_ab_p
+                    } else {
+                        &step_smoke_ba_p
+                    });
+                    cp.dispatch_workgroups(8, 8, 16);
+                }
+                if f == total_frames - 1 {
+                    enc.copy_buffer_to_texture(
+                        TexelCopyBufferInfo {
+                            buffer: &packed_vol,
+                            layout: TexelCopyBufferLayout {
+                                offset: 0,
+                                bytes_per_row: Some(64 * 4),
+                                rows_per_image: Some(32),
+                            },
+                        },
+                        TexelCopyTextureInfo {
+                            texture: &vol_tex,
+                            mip_level: 0,
+                            origin: Origin3d::ZERO,
+                            aspect: TextureAspect::All,
+                        },
+                        Extent3d {
+                            width: 64,
+                            height: 32,
+                            depth_or_array_layers: 64,
+                        },
+                    );
+                    enc.copy_buffer_to_texture(
+                        TexelCopyBufferInfo {
+                            buffer: &packed_smoke,
+                            layout: TexelCopyBufferLayout {
+                                offset: 0,
+                                bytes_per_row: Some(64 * 4),
+                                rows_per_image: Some(32),
+                            },
+                        },
+                        TexelCopyTextureInfo {
+                            texture: &smoke_tex,
+                            mip_level: 0,
+                            origin: Origin3d::ZERO,
+                            aspect: TextureAspect::All,
+                        },
+                        Extent3d {
+                            width: 64,
+                            height: 32,
+                            depth_or_array_layers: 64,
+                        },
+                    );
+                }
+                queue.submit(Some(enc.finish()));
+            }
+
+            let t_final = ((total_frames - 1) as f32 + 0.5) * dt;
+            let (cam_eye, cam_target) =
+                engine::compute_neon_acoustic_studio_camera(t_final as f64);
+            let cam_u = engine::CameraUniforms {
+                view_matrix: glam::Mat4::look_at_rh(cam_eye, cam_target, glam::Vec3::Y)
+                    .to_cols_array_2d(),
+                proj_matrix: glam::Mat4::perspective_rh_gl(
+                    64.0_f32.to_radians(),
+                    aspect,
+                    0.1,
+                    1000.0,
+                )
+                .to_cols_array_2d(),
+            };
+            queue.write_buffer(&camera_buf, 0, bytemuck::cast_slice(&[cam_u]));
+
+            let (room_verts, room_inds) = engine::generate_neon_room_mesh();
+            let room_vb = device.create_buffer(&BufferDescriptor {
+                label: Some("AB Room VB"),
+                size: (room_verts.len() * std::mem::size_of::<engine::Vertex>()) as u64,
+                usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            queue.write_buffer(&room_vb, 0, bytemuck::cast_slice(&room_verts));
+            let room_ib = device.create_buffer(&BufferDescriptor {
+                label: Some("AB Room IB"),
+                size: (room_inds.len() * std::mem::size_of::<u32>()) as u64,
+                usage: BufferUsages::INDEX | BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            queue.write_buffer(&room_ib, 0, bytemuck::cast_slice(&room_inds));
+
+            let vol_bgl = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
+                label: Some("AB Studio Vol BGL"),
+                entries: &[
+                    BindGroupLayoutEntry {
+                        binding: 0,
+                        visibility: ShaderStages::FRAGMENT,
+                        ty: BindingType::Texture {
+                            sample_type: TextureSampleType::Float { filterable: true },
+                            view_dimension: TextureViewDimension::D3,
+                            multisampled: false,
+                        },
+                        count: None,
+                    },
+                    BindGroupLayoutEntry {
+                        binding: 1,
+                        visibility: ShaderStages::FRAGMENT,
+                        ty: BindingType::Sampler(SamplerBindingType::Filtering),
+                        count: None,
+                    },
+                    BindGroupLayoutEntry {
+                        binding: 2,
+                        visibility: ShaderStages::FRAGMENT,
+                        ty: BindingType::Texture {
+                            sample_type: TextureSampleType::Float { filterable: true },
+                            view_dimension: TextureViewDimension::D3,
+                            multisampled: false,
+                        },
+                        count: None,
+                    },
+                ],
+            });
+            let vol_bg = device.create_bind_group(&BindGroupDescriptor {
+                label: Some("AB Studio Vol BG"),
+                layout: &vol_bgl,
+                entries: &[
+                    BindGroupEntry {
+                        binding: 0,
+                        resource: BindingResource::TextureView(&vol_view),
+                    },
+                    BindGroupEntry {
+                        binding: 1,
+                        resource: BindingResource::Sampler(&vol_samp),
+                    },
+                    BindGroupEntry {
+                        binding: 2,
+                        resource: BindingResource::TextureView(&smoke_view),
+                    },
+                ],
+            });
+            let studio_pl = device.create_pipeline_layout(&PipelineLayoutDescriptor {
+                label: Some("AB Studio PL"),
+                bind_group_layouts: &[Some(&base_bgl), Some(&cam_bgl), Some(&vol_bgl)],
+                immediate_size: 0,
+            });
+            let studio_mod = device.create_shader_module(ShaderModuleDescriptor {
+                label: Some("AB Studio Vis Mod"),
+                source: ShaderSource::Wgsl(std::borrow::Cow::Owned(resolve(include_str!(
+                    "../src/shaders/vis_neon_acoustic_room.wgsl"
+                )))),
+            });
+            let studio_pipe = device.create_render_pipeline(&RenderPipelineDescriptor {
+                label: Some("AB Studio Pipe"),
+                layout: Some(&studio_pl),
+                vertex: VertexState {
+                    module: &studio_mod,
+                    entry_point: Some("vs_main_3d"),
+                    buffers: &[Some(engine::Vertex::desc())],
+                    compilation_options: PipelineCompilationOptions::default(),
+                },
+                fragment: Some(FragmentState {
+                    module: &studio_mod,
+                    entry_point: Some("fs_main"),
+                    targets: &[Some(ColorTargetState {
+                        format: TextureFormat::Rgba8Unorm,
+                        blend: Some(BlendState::REPLACE),
+                        write_mask: ColorWrites::ALL,
+                    })],
+                    compilation_options: PipelineCompilationOptions::default(),
+                }),
+                primitive: PrimitiveState::default(),
+                depth_stencil: Some(DepthStencilState {
+                    format: TextureFormat::Depth32Float,
+                    depth_write_enabled: Some(true),
+                    depth_compare: Some(CompareFunction::LessEqual),
+                    stencil: StencilState::default(),
+                    bias: DepthBiasState::default(),
+                }),
+                multisample: MultisampleState::default(),
+                multiview_mask: None,
+                cache: None,
+            });
+
+            let mut enc = device.create_command_encoder(&CommandEncoderDescriptor {
+                label: Some("AB Studio Ren"),
+            });
+            {
+                let mut rp = enc.begin_render_pass(&RenderPassDescriptor {
+                    label: Some("AB Studio RP"),
+                    color_attachments: &[Some(RenderPassColorAttachment {
+                        view: &color_view,
+                        resolve_target: None,
+                        depth_slice: None,
+                        ops: Operations {
+                            load: LoadOp::Clear(Color::BLACK),
+                            store: StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
+                        view: &depth_view,
+                        depth_ops: Some(Operations {
+                            load: LoadOp::Clear(1.0),
+                            store: StoreOp::Store,
+                        }),
+                        stencil_ops: None,
+                    }),
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                    multiview_mask: None,
+                });
+                rp.set_pipeline(&studio_pipe);
+                rp.set_bind_group(0, &base_bg, &[]);
+                rp.set_bind_group(1, &cam_bg, &[]);
+                rp.set_bind_group(2, &vol_bg, &[]);
+                rp.set_vertex_buffer(0, room_vb.slice(..));
+                rp.set_index_buffer(room_ib.slice(..), IndexFormat::Uint32);
+                rp.draw_indexed(0..room_inds.len() as u32, 0, 0..1);
+            }
+            queue.submit(Some(enc.finish()));
+            save_capture("05_neon_studio.png");
+        }
+
+        // ------------------------------------------------------------------
+        // 6, 7, 8. Shared Fluid2D shaders: Solar, Midnight Storm, Glass Water
+        // ------------------------------------------------------------------
+        render_fluid_fx_capture(
+            "AB Solar Flare",
+            include_str!("../src/shaders/vis_solar.wgsl"),
+            7,
+            engine::FluidEffectMode::SolarPhotosphere,
+            "06_solar_flare.png",
+        );
+
+        render_fluid_fx_capture(
+            "AB Midnight Storm",
+            include_str!("../src/shaders/vis_rain.wgsl"),
+            16,
+            engine::FluidEffectMode::StormClouds,
+            "07_midnight_storm.png",
+        );
+
+        render_fluid_fx_capture(
+            "AB Glass Water",
+            include_str!("../src/shaders/vis_glass_water.wgsl"),
+            28,
+            engine::FluidEffectMode::GlassWaterSubsurface,
+            "08_glass_water.png",
+        );
+
+        // ------------------------------------------------------------------
+        // 9. Retro Fire (ID 5) — CPU DOOM grid + vis_flame.wgsl
+        // ------------------------------------------------------------------
+        {
+            let mut cells = [0u8; 320 * 180];
+            let mut rng = 0xCAFE_BABEu32;
+            let mut upload = vec![0.0_f32; 1024 * 576];
+            for f in 0..total_frames {
+                let (spec, ch_vus, _, _) = make_audio_frame(f);
+                let mut app_state = rt_core::state::AppState::new("AB Retro Fire".to_string());
+                app_state.spectrum_data = spec;
+                app_state.channel_vus = ch_vus;
+                app_state.file_loaded = true;
+                app_state.is_paused = false;
+                engine::VulkanEngine::update_retro_fire_grid(&mut cells, &mut rng, 1.0, &app_state);
+            }
+            for py in 0..576 {
+                let sy = (py * 180) / 576;
+                let row_off = py * 1024;
+                let sim_off = sy * 320;
+                for px in 0..1024 {
+                    let sx = (px * 320) / 1024;
+                    upload[row_off + px] = (cells[sim_off + sx].min(36) as f32) / 36.0;
+                }
+            }
+            queue.write_texture(
+                TexelCopyTextureInfo {
+                    texture: &fire_grid_tex,
+                    mip_level: 0,
+                    origin: Origin3d::ZERO,
+                    aspect: TextureAspect::All,
+                },
+                bytemuck::cast_slice(&upload),
+                TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(1024 * 4),
+                    rows_per_image: Some(576),
+                },
+                Extent3d {
+                    width: 1024,
+                    height: 576,
+                    depth_or_array_layers: 1,
+                },
+            );
+            render_fullscreen_simple(
+                "AB Retro Fire",
+                include_str!("../src/shaders/vis_flame.wgsl"),
+                5,
+                total_frames - 1,
+            );
+            save_capture("09_retro_fire.png");
+        }
+
+        render_fullscreen_simple(
+            "AB Ferrofluid",
+            include_str!("../src/shaders/vis_flip_ferrofluid.wgsl"),
+            27,
+            total_frames - 1,
+        );
+        save_capture("10_ferrofluid.png");
+
+        assert!(
+            !error_caught.load(std::sync::atomic::Ordering::SeqCst),
+            "WGPU validation error during AB capture test!"
         );
     });
 }

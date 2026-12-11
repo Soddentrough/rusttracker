@@ -1,122 +1,174 @@
+// =====================================================
+// RustTracker — Fire Simulation Fragment Shader (ID 6)
+// Volumetric thermo-fluid blackbody flames + Beer-Lambert soot curls
+// + fluid-advected incandescent embers + SMPTE/channel hearth labels.
+// =====================================================
+
 // INCLUDE: common
-
-@group(0) @binding(0) var<uniform> audio: AudioUniforms;
-@group(0) @binding(3) var fire_grid_tex: texture_2d<f32>;
-@group(0) @binding(4) var<storage, read> multi_spectrum: array<vec2<f32>>;
-
 // INCLUDE: glyph_font
 
-fn hash22(p: vec2<f32>) -> vec2<f32> {
-    let q = vec2<f32>(dot(p, vec2<f32>(127.1, 311.7)),
-                      dot(p, vec2<f32>(269.5, 183.3)));
-    return fract(sin(q) * 43758.5453) * 2.0 - 1.0;
+struct FluidScoreParams {
+    sim_info: vec4<f32>,
+    audio_levels: vec4<f32>,
+    mode_info: vec4<f32>,
+    fluid_cfg: vec4<f32>,
+    emitters: array<vec4<f32>, 16>,
+    rungs: array<vec4<f32>, 16>,
 }
 
-fn perlin_noise(p: vec2<f32>) -> f32 {
-    let i = floor(p);
-    let f = fract(p);
-    let u = f * f * (3.0 - 2.0 * f);
+@group(0) @binding(0) var<uniform> audio: AudioUniforms;
+@group(1) @binding(0) var<uniform> params: FluidScoreParams;
+@group(1) @binding(1) var<storage, read> dye_grid: array<vec4<f32>>;
+@group(1) @binding(2) var<storage, read> sparkle_grid: array<u32>;
+@group(1) @binding(3) var<storage, read> score_lanes: array<vec4<f32>>;
 
-    let a = dot(hash22(i + vec2<f32>(0.0, 0.0)), f - vec2<f32>(0.0, 0.0));
-    let b = dot(hash22(i + vec2<f32>(1.0, 0.0)), f - vec2<f32>(1.0, 0.0));
-    let c = dot(hash22(i + vec2<f32>(0.0, 1.0)), f - vec2<f32>(0.0, 1.0));
-    let d = dot(hash22(i + vec2<f32>(1.0, 1.0)), f - vec2<f32>(1.0, 1.0));
+const DYE_W: u32 = 512u;
+const DYE_H: u32 = 288u;
 
-    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+fn sample_thermo(p: vec2<f32>) -> vec4<f32> {
+    let cx = clamp(p.x, 0.5, f32(DYE_W) - 1.5);
+    let cy = clamp(p.y, 0.5, f32(DYE_H) - 1.5);
+    let x0 = i32(floor(cx));
+    let y0 = i32(floor(cy));
+    let fx = cx - f32(x0);
+    let fy = cy - f32(y0);
+
+    let d00 = dye_grid[u32(y0) * DYE_W + u32(x0)];
+    let d10 = dye_grid[u32(y0) * DYE_W + u32(x0 + 1)];
+    let d01 = dye_grid[u32(y0 + 1) * DYE_W + u32(x0)];
+    let d11 = dye_grid[u32(y0 + 1) * DYE_W + u32(x0 + 1)];
+
+    return mix(mix(d00, d10, fx), mix(d01, d11, fx), fy);
 }
 
-fn fbm(p: vec2<f32>) -> f32 {
-    var v = 0.0;
-    var a = 0.5;
-    let shift = vec2<f32>(100.0);
-    var p2 = p;
-    let rot = mat2x2<f32>(0.866, -0.5, 0.5, 0.866);
-    for (var i = 0; i < 4; i = i + 1) {
-        v += a * perlin_noise(p2);
-        p2 = rot * p2 * 2.0 + shift;
-        a *= 0.5;
-    }
-    return v;
-}
+fn blackbody_fire(temperature: f32) -> vec3<f32> {
+    let t = clamp(temperature, 0.0, 1.35);
+    let c0 = vec3<f32>(0.0, 0.0, 0.0);
+    let c1 = vec3<f32>(0.45, 0.03, 0.005);
+    let c2 = vec3<f32>(0.98, 0.24, 0.01);
+    let c3 = vec3<f32>(1.18, 0.62, 0.05);
+    let c4 = vec3<f32>(1.45, 1.05, 0.34);
+    let c5 = vec3<f32>(1.80, 1.65, 1.15);
 
-fn get_base_heat(uv: vec2<f32>) -> f32 {
-    let tex_size = vec2<f32>(1024.0, 576.0);
-    let p = uv * tex_size - 0.5;
-    let ip = floor(p);
-    let fp = fract(p);
-
-    let x0 = clamp(i32(ip.x), 0, 1023);
-    let x1 = clamp(x0 + 1, 0, 1023);
-    let y0 = clamp(i32(ip.y), 0, 575);
-    let y1 = clamp(y0 + 1, 0, 575);
-
-    let h00 = textureLoad(fire_grid_tex, vec2<i32>(x0, y0), 0).r;
-    let h10 = textureLoad(fire_grid_tex, vec2<i32>(x1, y0), 0).r;
-    let h01 = textureLoad(fire_grid_tex, vec2<i32>(x0, y1), 0).r;
-    let h11 = textureLoad(fire_grid_tex, vec2<i32>(x1, y1), 0).r;
-
-    return mix(mix(h00, h10, fp.x), mix(h01, h11, fp.x), fp.y);
-}
-
-fn blackbody(temperature: f32) -> vec3<f32> {
-    let t = clamp(temperature, 0.0, 1.0);
-    let c1 = vec3<f32>(0.0, 0.0, 0.0);
-    let c2 = vec3<f32>(0.5, 0.05, 0.0);
-    let c3 = vec3<f32>(0.9, 0.25, 0.0);
-    let c4 = vec3<f32>(1.0, 0.6, 0.05);
-    let c5 = vec3<f32>(1.0, 0.85, 0.3);
-    let c6 = vec3<f32>(1.0, 1.0, 0.85);
-
-    var color = c1;
-    color = mix(color, c2, smoothstep(0.0,  0.15, t));
-    color = mix(color, c3, smoothstep(0.15, 0.30, t));
-    color = mix(color, c4, smoothstep(0.30, 0.50, t));
-    color = mix(color, c5, smoothstep(0.50, 0.75, t));
-    color = mix(color, c6, smoothstep(0.75, 1.0,  t));
+    var color = c0;
+    color = mix(color, c1, smoothstep(0.02, 0.16, t));
+    color = mix(color, c2, smoothstep(0.16, 0.36, t));
+    color = mix(color, c3, smoothstep(0.36, 0.62, t));
+    color = mix(color, c4, smoothstep(0.62, 0.92, t));
+    color = mix(color, c5, smoothstep(0.92, 1.30, t));
     return color;
 }
 
-fn get_spectrum_val(idx: u32) -> f32 {
-    return audio.spectrum[idx >> 2u][idx & 3u];
+fn sample_embers(p_dye: vec2<f32>) -> vec3<f32> {
+    let cx = i32(floor(p_dye.x));
+    let cy = i32(floor(p_dye.y));
+    var acc = vec3<f32>(0.0);
+
+    for (var oy = -1; oy <= 1; oy = oy + 1) {
+        for (var ox = -1; ox <= 1; ox = ox + 1) {
+            let sx = cx + ox;
+            let sy = cy + oy;
+            if (sx >= 0 && sx < i32(DYE_W) && sy >= 0 && sy < i32(DYE_H)) {
+                let packed = sparkle_grid[u32(sy) * DYE_W + u32(sx)];
+                if (packed > 0u) {
+                    let bright = f32(packed >> 16u) / 65535.0;
+                    let heat = f32((packed >> 8u) & 0xFFu) / 255.0;
+                    let center = vec2<f32>(f32(sx) + 0.5, f32(sy) + 0.5);
+                    let d = p_dye - center;
+                    let r2 = dot(d, d);
+                    let core = exp(-r2 * 13.0);
+                    let halo = exp(-r2 * 4.0) * 0.16;
+                    let ember_col = mix(
+                        vec3<f32>(1.0, 0.28, 0.04),
+                        vec3<f32>(1.0, 0.92, 0.55),
+                        heat
+                    );
+                    acc += ember_col * bright * (core * 2.4 + halo);
+                }
+            }
+        }
+    }
+    return acc;
 }
 
 @fragment
 fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
-    var bass_sum = 0.0;
-    for (var b = 0u; b < 64u; b += 8u) { bass_sum += get_spectrum_val(b); }
-    let bass = clamp(bass_sum / 8.0 / 80.0, 0.0, 1.0);
-
-    var highs_sum = 0.0;
-    for (var b = 512u; b < 1024u; b += 32u) { highs_sum += get_spectrum_val(b); }
-    let highs = clamp(highs_sum / 16.0 / 60.0, 0.0, 1.0);
-
-    let time = audio.smooth_time;
     let uv = in.uv;
-    let aspect = max(audio.aspect_ratio, 0.01);
+    let aspect = max(audio.aspect_ratio, 0.25);
+    let time_s = params.sim_info.y;
+    let bass = params.audio_levels.x;
+    let highs = params.audio_levels.z;
+    let _lanes_len = arrayLength(&score_lanes);
+
+    // Flip Y so uv.y = 1.0 (bottom hearth) maps to fluid y = 0
+    let p_dye = vec2<f32>(
+        uv.x * f32(DYE_W - 1u),
+        (1.0 - uv.y) * f32(DYE_H - 1u)
+    );
+
+    let t_c = sample_thermo(p_dye);
+    let t_l = sample_thermo(p_dye - vec2<f32>(1.0, 0.0));
+    let t_r = sample_thermo(p_dye + vec2<f32>(1.0, 0.0));
+    let t_d = sample_thermo(p_dye - vec2<f32>(0.0, 1.0));
+    let t_u = sample_thermo(p_dye + vec2<f32>(0.0, 1.0));
+
+    let temp = t_c.x;
+    let fuel = t_c.y;
+    let soot = t_c.z;
+    let blue_rad = t_c.w;
+
+    // Sculptural density gradients reveal rolling Kelvin-Helmholtz flame & smoke curls
+    let grad_temp = length(vec2<f32>(t_r.x - t_l.x, t_u.x - t_d.x));
+    let grad_soot = length(vec2<f32>(t_r.z - t_l.z, t_u.z - t_d.z));
+
+    // Warm obsidian-charcoal ambient hearth backdrop
+    var col = vec3<f32>(0.004, 0.002, 0.002);
+    let hearth_ambient = exp(-(1.0 - uv.y) * 14.0) * (0.04 + bass * 0.06) * clamp(params.mode_info.z, 0.0, 1.0);
+    col += vec3<f32>(0.45, 0.08, 0.01) * hearth_ambient;
+
+    // 1. Billowing Beer-Lambert soot illuminated from below by the fire core
+    let soot_trans = exp(-soot * 1.85);
+    let lower_warmth = exp(-(1.0 - uv.y) * 3.2) * (0.35 + temp * 0.85 + bass * 0.35);
+    let soot_scatter = mix(vec3<f32>(0.025, 0.028, 0.036), vec3<f32>(0.92, 0.28, 0.06), clamp(lower_warmth, 0.0, 1.0));
+    let soot_rim = min(grad_soot * 0.85, 0.65) * vec3<f32>(0.85, 0.32, 0.08) * (0.25 + lower_warmth);
+    col = col * soot_trans + soot_scatter * (1.0 - soot_trans) * 0.95 + soot_rim;
+
+    // 2. Sculptural multi-stop blackbody combustion flames (soft shoulder keeps core structured)
+    let temp_sculpt = temp / (1.0 + temp * 0.28);
+    let base_flicker = 0.84 + 0.16 * sin(uv.x * 84.0 + time_s * 9.0) * cos(uv.y * 42.0 - time_s * 11.0);
+    let flame_drive = (temp_sculpt * (0.80 + min(grad_temp * 0.52, 0.42)) + fuel * 0.18) * mix(1.0, base_flicker, smoothstep(0.75, 0.98, uv.y));
+    let flame_col = blackbody_fire(flame_drive);
+    let halation = vec3<f32>(1.0, 0.16, 0.02) * smoothstep(0.18, 0.78, temp_sculpt) * 0.22;
+    let blue_fringe = vec3<f32>(0.08, 0.34, 1.25) * clamp(blue_rad * 0.85, 0.0, 0.85) * smoothstep(0.84, 0.99, uv.y);
+
+    col += flame_col + halation + blue_fringe;
+
+    // 3. Vortex-advected glowing incandescent embers
+    let embers = sample_embers(p_dye);
+    col += embers * (1.35 + highs * 0.65);
+
+    var final_color = dither_aces_8bit(col, in.clip_position.xy, time_s);
+
+    // 4. Preserve SMPTE / channel hearth labels cleanly along the bottom border
     let uv_c = vec2<f32>(uv.x * aspect, uv.y);
-
-    let h_up = 1.0 - uv.y;
-    let sway = (sin(time * 0.9 + h_up * 3.0) + 0.5 * sin(time * 1.7 + h_up * 5.0)) * 0.012 * h_up * h_up;
-
-    let phys_val = get_base_heat(uv + vec2<f32>(sway, 0.0));
-    let base_heat = max(phys_val, 0.0);
-    let smoke_density = max(-phys_val, 0.0);
-
-    var heat = base_heat;
-    var emission = vec3<f32>(0.0);
-
     let n_ch = max(1u, audio.num_channels);
     var lfe_idx = 999u;
-    if (n_ch == 6u || n_ch == 8u || n_ch == 16u) && audio.num_spatial_channels == n_ch { lfe_idx = 3u; }
+    if (n_ch == 6u || n_ch == 8u || n_ch == 16u) && audio.num_spatial_channels == n_ch {
+        lfe_idx = 3u;
+    }
     var n_spatial_ch = n_ch;
-    if lfe_idx < n_ch { n_spatial_ch = n_ch - 1u; }
+    if lfe_idx < n_ch {
+        n_spatial_ch = n_ch - 1u;
+    }
     let hover_spatial_idx = min(u32(uv.x * f32(n_spatial_ch)), n_spatial_ch - 1u);
 
     var hover_display_idx = hover_spatial_idx;
     if lfe_idx < n_ch {
         var spatial_idx = 0u;
         for (var i = 0u; i < n_ch; i = i + 1u) {
-            if i == lfe_idx { continue; }
+            if i == lfe_idx {
+                continue;
+            }
             if spatial_idx == hover_spatial_idx {
                 hover_display_idx = i;
                 break;
@@ -131,92 +183,6 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         hover_display_idx < 16u
     );
 
-    if (base_heat > 0.003) {
-        let col_id = floor(uv.x * 24.0);
-        let flick_noise = perlin_noise(vec2<f32>(col_id * 7.3, time * 2.4));
-        let flicker = 1.0 + flick_noise * (0.10 + bass * 0.15);
-
-        let detail_uv = vec2<f32>(uv_c.x * 9.0, uv.y * 4.5 + time * 3.0);
-        let flame_noise = fbm(detail_uv) * 0.5 + 0.5;
-
-        let tongue_noise = perlin_noise(vec2<f32>(uv_c.x * 3.0, time * 1.3));
-        let tongue_gain = 0.7 + 0.6 * tongue_noise;
-
-        let erosion = mix(0.9, 0.18, smoothstep(0.0, 0.8, base_heat));
-        heat = base_heat * tongue_gain * (1.0 - flame_noise * erosion) * flicker;
-
-        emission = blackbody(pow(min(heat, 1.0), 1.35)) * 0.9;
-
-        // Blue combustion fringe (CH-radical chemiluminescence) at column base
-        let heat_mid = smoothstep(0.12, 0.28, base_heat) * (1.0 - smoothstep(0.35, 0.6, base_heat));
-        let blue_zone = heat_mid * smoothstep(0.85, 0.97, uv.y);
-        emission += vec3<f32>(0.05, 0.20, 1.0) * blue_zone * 0.45;
-
-        // Embers riding the fluid
-        let ember_glow = smoothstep(1.5, 4.0, heat);
-        emission += vec3<f32>(1.0, 0.9, 0.4) * ember_glow * (3.5 + highs * 2.0);
-
-        // Only sample multi_spectrum for white-hot flame cores (heat > 0.95),
-        // skipping ~98% of full-screen storage buffer reads!
-        if (heat > 0.95) {
-            var fft_ch = raw_ch;
-            var vu_scale = 1.0;
-            if audio.fft_channels < n_ch {
-                fft_ch = raw_ch % max(audio.fft_channels, 1u);
-                let val = audio.channels[hover_display_idx / 4u][hover_display_idx % 4u];
-                vu_scale = max(val * 2.0, 0.05);
-            }
-
-            let offset = fft_ch * 1024u;
-            var high_energy = 0.0;
-            for (var b = 780u; b < 1000u; b = b + 20u) {
-                let c = multi_spectrum[offset + b];
-                high_energy += clamp(length(c) * 100.0, 0.0, 100.0);
-            }
-            high_energy = min((high_energy / 11.0) / 100.0 * vu_scale, 1.0);
-            emission += vec3<f32>(0.1, 0.35, 1.0) * (high_energy * smoothstep(0.95, 1.3, heat) * 0.5);
-        }
-    }
-
-    // 3. Render Smoke (Beer's Law)
-    let absorption_coeff = 2.4;
-    let transmittance = exp(-smoke_density * absorption_coeff);
-    let scatter_color = mix(vec3<f32>(0.03, 0.04, 0.06), vec3<f32>(1.0, 0.35, 0.08), exp(-(1.0 - uv.y) * 3.0));
-    let in_scattering = scatter_color * (1.0 - transmittance) * 1.8;
-
-    // 4. Bloom and Halation
-    let halation_intensity = smoothstep(0.15, 0.55, min(heat, 1.0)) * 0.3;
-    let halation = vec3<f32>(1.0, 0.1, 0.02) * halation_intensity;
-
-    let bloom_intensity = smoothstep(0.4, 0.8, min(heat, 1.0)) * 0.45;
-    let bloom = vec3<f32>(1.0, 0.85, 0.25) * bloom_intensity;
-
-    // 4b. Rising ember sparks with horizontal proximity early-out
-    var ember_sparks = vec3<f32>(0.0);
-    let ember_gate = smoothstep(0.15, 0.5, highs + bass * 0.4) * clamp(audio.fire_intensity, 0.0, 1.0);
-    if (ember_gate > 0.01 && uv.y > 0.12) {
-        for (var i = 0u; i < 24u; i++) {
-            let fi = f32(i);
-            let seed1 = fract(sin(fi * 7.13) * 43758.5);
-            let seed2 = fract(sin(fi * 13.71) * 24634.6);
-            let speed = 0.08 + seed2 * 0.10;
-            let life = fract(time * speed + seed1);
-            let wobble = sin(life * 9.0 + fi * 3.3) * 0.012;
-            let ex = (fi + 0.5) / 24.0 + wobble;
-            if abs(uv.x - ex) > 0.08 {
-                continue;
-            }
-            let ey = 1.0 - life * 0.85;
-            let d = distance(uv_c, vec2<f32>(ex * aspect, ey));
-            let fade = (1.0 - life) * (1.0 - life);
-            ember_sparks += vec3<f32>(1.0, 0.5, 0.12) * (exp(-d * d * 9000.0) * 2.5 + 0.0002 / (d * d + 0.003)) * fade;
-        }
-        ember_sparks *= ember_gate;
-    }
-
-    var final_color = aces_tonemap(emission + in_scattering + halation + bloom + ember_sparks);
-
-    // --- Draw Channel Labels along Hearth ---
     let label_y = select(0.97, 0.925, aspect < 1.15);
     if (uv.y > label_y - 0.025) {
         let channel_width = 1.0 / f32(max(n_spatial_ch, 1u));

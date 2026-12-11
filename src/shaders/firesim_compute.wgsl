@@ -1,244 +1,435 @@
+// =====================================================
+// RustTracker — Fire Simulation Compute (ID 6)
+// 256x144 Stable Fluids Navier-Stokes velocity/pressure solver
+// (thermal buoyancy, vorticity confinement, open-top p=0, IEEE-754 guards)
+// + 512x288 RK2 bicubic thermo-fluid (temperature, fuel, soot, blue radical)
+// + 8192 atomicMax vortex-advected incandescent embers.
+// =====================================================
+
 // INCLUDE: common
 
-struct FireParams {
-    bass: f32,
-    mids: f32,
-    highs: f32,
-    time: f32,
-    cooling_factor: f32,
-    turb_spread_f: f32,
-    width: u32,
-    height: u32,
-    num_channels: u32,
-    lfe_idx: u32,
-    fft_channels: u32,
-    dt: f32,
-    display_order: array<vec4<u32>, 4>,
-    channels: array<vec4<f32>, 8>,
-};
-
-@group(0) @binding(0) var<storage, read> input_grid: array<f32>;
-@group(0) @binding(1) var<storage, read_write> output_grid: array<f32>;
-@group(0) @binding(2) var<storage, read_write> coal_bed: array<f32>;
-@group(0) @binding(3) var<uniform> params: FireParams;
-@group(0) @binding(4) var<storage, read> multi_spectrum: array<vec2<f32>>;
-
-fn hash22(p: vec2<f32>) -> vec2<f32> {
-    let ip = vec2<i32>(floor(p));
-    let hx = pcg_hash_common(bitcast<u32>(ip.x) * 1597334677u ^ bitcast<u32>(ip.y) * 3812015801u);
-    let hy = pcg_hash_common(hx ^ 0x9E3779B9u);
-    let fx = f32(hx & 0x00FFFFFFu) / f32(0x01000000);
-    let fy = f32(hy & 0x00FFFFFFu) / f32(0x01000000);
-    return vec2<f32>(fx, fy) * 2.0 - 1.0;
+struct FluidScoreParams {
+    sim_info: vec4<f32>,     // (dt, time_s, aspect_ratio, intensity_gate)
+    audio_levels: vec4<f32>, // (bass, mids, treble, overall)
+    mode_info: vec4<f32>,    // (scroll_phase, mode, intensity_gate, frame_seed)
+    fluid_cfg: vec4<f32>,    // (vorticity, dye_decay, vel_decay, buoyancy)
+    emitters: array<vec4<f32>, 16>, // (x_norm, emit_str, jet_vx, onset)
+    rungs: array<vec4<f32>, 16>,
 }
 
-fn perlin_noise(p: vec2<f32>) -> f32 {
-    let i = floor(p);
-    let f = fract(p);
-    let u = f * f * (3.0 - 2.0 * f);
-
-    let a = dot(hash22(i + vec2<f32>(0.0, 0.0)), f - vec2<f32>(0.0, 0.0));
-    let b = dot(hash22(i + vec2<f32>(1.0, 0.0)), f - vec2<f32>(1.0, 0.0));
-    let c = dot(hash22(i + vec2<f32>(0.0, 1.0)), f - vec2<f32>(0.0, 1.0));
-    let d = dot(hash22(i + vec2<f32>(1.0, 1.0)), f - vec2<f32>(1.0, 1.0));
-
-    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+struct FluidParticle {
+    pos_life: vec4<f32>, // (x, y, life, max_life)
+    col_meta: vec4<f32>, // (heat, energy, seed, active)
 }
 
-fn curl_noise(p: vec2<f32>) -> vec2<f32> {
-    let e = 0.05;
-    let dx = (perlin_noise(p + vec2<f32>(e, 0.0)) - perlin_noise(p - vec2<f32>(e, 0.0))) / (2.0 * e);
-    let dy = (perlin_noise(p + vec2<f32>(0.0, e)) - perlin_noise(p - vec2<f32>(0.0, e))) / (2.0 * e);
-    return vec2<f32>(dy, -dx);
+@group(0) @binding(0) var<uniform> params: FluidScoreParams;
+@group(0) @binding(1) var<storage, read> vel_in: array<vec4<f32>>;
+@group(0) @binding(2) var<storage, read_write> vel_out: array<vec4<f32>>;
+@group(0) @binding(3) var<storage, read> press_in: array<vec4<f32>>;
+@group(0) @binding(4) var<storage, read_write> press_out: array<vec4<f32>>;
+
+@group(1) @binding(0) var<storage, read> dye_in: array<vec4<f32>>;
+@group(1) @binding(1) var<storage, read_write> dye_out: array<vec4<f32>>;
+@group(1) @binding(2) var<storage, read_write> particles: array<FluidParticle>;
+@group(1) @binding(3) var<storage, read_write> sparkle_grid: array<atomic<u32>>;
+
+const SIM_W: u32 = 256u;
+const SIM_H: u32 = 144u;
+const DYE_W: u32 = 512u;
+const DYE_H: u32 = 288u;
+const PARTICLE_COUNT: u32 = 8192u;
+
+fn sim_idx(x: i32, y: i32) -> u32 {
+    let cx = clamp(x, 0, i32(SIM_W) - 1);
+    let cy = clamp(y, 0, i32(SIM_H) - 1);
+    return u32(cy) * SIM_W + u32(cx);
 }
 
-fn sample_grid(x: f32, y: f32) -> f32 {
-    let cx = clamp(x, 0.0, f32(params.width) - 1.0);
-    let cy = clamp(y, 0.0, f32(params.height) - 1.0);
-
-    let x0 = i32(cx);
-    let y0 = i32(cy);
-    let x1 = min(x0 + 1, i32(params.width) - 1);
-    let y1 = min(y0 + 1, i32(params.height) - 1);
-
+fn sample_vel_bilinear(p: vec2<f32>) -> vec2<f32> {
+    let cx = clamp(p.x - 0.5, 0.0, f32(SIM_W) - 1.001);
+    let cy = clamp(p.y - 0.5, 0.0, f32(SIM_H) - 1.001);
+    let x0 = i32(floor(cx));
+    let y0 = i32(floor(cy));
     let fx = cx - f32(x0);
     let fy = cy - f32(y0);
 
-    let v00 = input_grid[u32(y0) * params.width + u32(x0)];
-    let v10 = input_grid[u32(y0) * params.width + u32(x1)];
-    let v01 = input_grid[u32(y1) * params.width + u32(x0)];
-    let v11 = input_grid[u32(y1) * params.width + u32(x1)];
+    let v00 = vel_in[sim_idx(x0, y0)].xy;
+    let v10 = vel_in[sim_idx(x0 + 1, y0)].xy;
+    let v01 = vel_in[sim_idx(x0, y0 + 1)].xy;
+    let v11 = vel_in[sim_idx(x0 + 1, y0 + 1)].xy;
 
-    let top = mix(v00, v10, fx);
-    let bot = mix(v01, v11, fx);
-    return mix(top, bot, fy);
+    return mix(mix(v00, v10, fx), mix(v01, v11, fx), fy);
 }
 
-@compute @workgroup_size(16, 16)
-fn main(@builtin(global_invocation_id) id: vec3<u32>) {
-    let x = id.x;
-    let y = id.y;
-    if (x >= params.width || y >= params.height) { return; }
+fn dye_at(x: i32, y: i32) -> vec4<f32> {
+    let cx = clamp(x, 0, i32(DYE_W) - 1);
+    let cy = clamp(y, 0, i32(DYE_H) - 1);
+    return dye_in[u32(cy) * DYE_W + u32(cx)];
+}
 
-    let w = params.width;
-    let bottom = params.height - 1u;
-    let idx = y * w + x;
+fn eval_dye_row(ix: i32, iy: i32, wx: vec4<f32>) -> vec4<f32> {
+    return dye_at(ix - 1, iy) * wx.x
+        + dye_at(ix, iy) * wx.y
+        + dye_at(ix + 1, iy) * wx.z
+        + dye_at(ix + 2, iy) * wx.w;
+}
 
-    let dt_scale = params.dt * 144.0;
-    let intensity_gate = clamp(params.turb_spread_f, 0.0, 1.0);
+fn sample_dye_bicubic_clamped(p: vec2<f32>) -> vec4<f32> {
+    let cx = clamp(p.x - 0.5, 0.0, f32(DYE_W) - 1.001);
+    let cy = clamp(p.y - 0.5, 0.0, f32(DYE_H) - 1.001);
+    let ix = i32(floor(cx));
+    let iy = i32(floor(cy));
+    let fx = cx - f32(ix);
+    let fy = cy - f32(iy);
 
-    // === Bottom row: update coal bed with thermal inertia ===
-    if (y == bottom) {
-        var activity = 0.0;
-        let n_ch = params.num_channels;
-        let lfe_idx = params.lfe_idx;
-        var n_spatial_ch = n_ch;
-        if lfe_idx < n_ch {
-            n_spatial_ch = n_ch - 1u;
+    let wx = catmull_rom_w(fx);
+    let wy = catmull_rom_w(fy);
+
+    let sum = eval_dye_row(ix, iy - 1, wx) * wy.x
+        + eval_dye_row(ix, iy, wx) * wy.y
+        + eval_dye_row(ix, iy + 1, wx) * wy.z
+        + eval_dye_row(ix, iy + 2, wx) * wy.w;
+
+    let d00 = dye_at(ix, iy);
+    let d10 = dye_at(ix + 1, iy);
+    let d01 = dye_at(ix, iy + 1);
+    let d11 = dye_at(ix + 1, iy + 1);
+    let d_min = min(min(d00, d10), min(d01, d11));
+    let d_max = max(max(d00, d10), max(d01, d11));
+    return clamp(sum, d_min, d_max);
+}
+
+@compute @workgroup_size(16, 16, 1)
+fn cs_advect_vel_forces(@builtin(global_invocation_id) gid: vec3<u32>) {
+    if (gid.x >= SIM_W || gid.y >= SIM_H) {
+        return;
+    }
+    let ix = i32(gid.x);
+    let iy = i32(gid.y);
+    let idx = gid.y * SIM_W + gid.x;
+
+    let dt = clamp(params.sim_info.x, 0.004, 0.025);
+    let decay_exp = dt * 60.0;
+    let pos = vec2<f32>(f32(gid.x) + 0.5, f32(gid.y) + 0.5);
+
+    // RK2 midpoint semi-Lagrangian velocity advection
+    let v0 = sample_vel_bilinear(pos);
+    let mid = pos - 0.5 * dt * v0;
+    let v_mid = sample_vel_bilinear(mid);
+    var v = sample_vel_bilinear(pos - dt * v_mid) * pow(params.fluid_cfg.z, decay_exp);
+
+    // Thermal buoyancy from live flame temperature (R) and hot soot plume (B)
+    let dye_idx = min(gid.y * 2u, DYE_H - 1u) * DYE_W + min(gid.x * 2u, DYE_W - 1u);
+    let thermo = dye_in[dye_idx];
+    let temp = clamp(thermo.x, 0.0, 2.2);
+    let soot = clamp(thermo.z, 0.0, 2.0);
+    let time_s = params.sim_info.y;
+    v.y += (temp * 30.0 + soot * 6.5) * params.fluid_cfg.w * dt;
+
+    // Gentle thermal draft sway on rising flame tips
+    let alt_t = f32(gid.y) / f32(SIM_H);
+    v.x += sin(time_s * 1.6 + alt_t * 5.2 + pos.x * 0.05) * (temp + soot * 0.5) * 8.0 * dt;
+
+    // Shear-driven vorticity confinement rolls flame tongues into authentic mushroom eddies
+    let c_c = vel_in[idx].z;
+    let c_l = vel_in[sim_idx(ix - 1, iy)].z;
+    let c_r = vel_in[sim_idx(ix + 1, iy)].z;
+    let c_d = vel_in[sim_idx(ix, iy - 1)].z;
+    let c_u = vel_in[sim_idx(ix, iy + 1)].z;
+    let grad = vec2<f32>(abs(c_r) - abs(c_l), abs(c_u) - abs(c_d)) * 0.5;
+    let grad_len = length(grad);
+    if (grad_len > 1e-4) {
+        let n = grad / grad_len;
+        var vort_force = vec2<f32>(n.y * c_c, -n.x * c_c) * params.fluid_cfg.x * 28.0;
+        let vf_len = length(vort_force);
+        if (vf_len > 195.0) {
+            vort_force = vort_force * (195.0 / vf_len);
         }
-        let channel_width = f32(params.width) / f32(max(n_spatial_ch, 1u));
-        var sigma_scale = 0.14;
-        if n_spatial_ch <= 2u { sigma_scale = 0.25; }
+        v += vort_force * dt;
+    }
 
-        var spatial_idx = 0u;
-        let capped_ch = min(n_ch, 32u);
-        for (var i = 0u; i < capped_ch; i = i + 1u) {
-            let raw_ch = select(i, params.display_order[min(i, 15u) / 4u][min(i, 15u) % 4u], i < 16u);
-            if raw_ch == lfe_idx { continue; }
-            let center_x = (f32(spatial_idx) + 0.5) * channel_width;
-            let dist = f32(x) - center_x;
-            let sigma = channel_width * sigma_scale;
-            let influence = exp(-(dist * dist) / (2.0 * sigma * sigma));
-
-            var fft_ch = raw_ch;
-            if (params.fft_channels < params.num_channels) {
-                fft_ch = fft_ch % max(params.fft_channels, 1u);
+    // 16 spatial hearth thermal jets along the bottom (gid.y < 14)
+    if (gid.y < 14u) {
+        for (var i = 0u; i < 16u; i = i + 1u) {
+            let em = params.emitters[i];
+            if (em.y > 0.02) {
+                let ex = em.x * f32(SIM_W);
+                let dx = pos.x - ex;
+                let dy = pos.y - 2.0;
+                let dist2 = (dx * dx) / 9.0 + (dy * dy) / 10.0;
+                if (dist2 < 6.0) {
+                    let w = exp(-dist2);
+                    let flicker = sin(time_s * 5.2 + f32(i) * 3.1 + pos.y * 0.55) * 26.0;
+                    let jet_x = em.z * 48.0 + flicker * em.y;
+                    let jet_y = 64.0 * (0.28 + em.y * 0.90 + em.w * 0.65);
+                    v += vec2<f32>(jet_x, jet_y) * w * dt * 10.0;
+                }
             }
-
-            var ch_bass = 0.0;
-            let offset = fft_ch * 1024u;
-            for (var b = 10u; b < 350u; b = b + 20u) {
-                let c = multi_spectrum[offset + b];
-                ch_bass += clamp(length(c) * 100.0, 0.0, 100.0);
-            }
-            ch_bass = (ch_bass / 17.0) / 100.0;
-
-            let ch_vu = params.channels[i / 4u][i % 4u];
-
-            let fuel = max(ch_bass, ch_vu);
-            activity += pow(fuel, 1.5) * influence * 2.5;
-            spatial_idx += 1u;
         }
-        if lfe_idx < n_ch {
-            var lfe_bass = 0.0;
-            var lfe_ch = lfe_idx;
-            if (params.fft_channels < params.num_channels) {
-                lfe_ch = lfe_ch % max(params.fft_channels, 1u);
-            }
-            let offset = lfe_ch * 1024u;
-            for (var b = 0u; b < 200u; b = b + 10u) {
-                let c = multi_spectrum[offset + b];
-                lfe_bass += clamp(length(c) * 100.0, 0.0, 100.0);
-            }
-            lfe_bass = (lfe_bass / 20.0) / 100.0;
-            activity += lfe_bass * 0.4;
-        }
+    }
 
-        // Gate coal target by params.turb_spread_f (fire_intensity) so pausing/stopping extinguishes the fire
-        let coal_target = min(params.bass * 0.05 + activity * 1.2, 1.0) * intensity_gate;
-        let current = coal_bed[x];
-        if (coal_target > current) {
-            coal_bed[x] = current + (coal_target - current) * min(0.18 * dt_scale, 1.0);
+    if (gid.x == 0u) {
+        v.x = -vel_in[sim_idx(1, iy)].x;
+        v.y *= 0.85;
+    } else if (gid.x == SIM_W - 1u) {
+        v.x = -vel_in[sim_idx(i32(SIM_W) - 2, iy)].x;
+        v.y *= 0.85;
+    }
+    if (gid.y == 0u || gid.y == SIM_H - 1u) {
+        v.y = max(v.y, 0.0);
+    }
+
+    vel_out[idx] = safe_vec4(vec4<f32>(v.x, v.y, c_c, length(v)), 120.0);
+}
+
+@compute @workgroup_size(16, 16, 1)
+fn cs_divergence(@builtin(global_invocation_id) gid: vec3<u32>) {
+    if (gid.x >= SIM_W || gid.y >= SIM_H) {
+        return;
+    }
+    let ix = i32(gid.x);
+    let iy = i32(gid.y);
+    let idx = gid.y * SIM_W + gid.x;
+
+    let v_c = vel_in[idx].xy;
+    var v_l = vel_in[sim_idx(ix - 1, iy)].xy;
+    var v_r = vel_in[sim_idx(ix + 1, iy)].xy;
+    var v_d = vel_in[sim_idx(ix, iy - 1)].xy;
+    var v_u = vel_in[sim_idx(ix, iy + 1)].xy;
+
+    if (gid.x == 0u) {
+        v_l.x = -v_c.x;
+    } else if (gid.x == SIM_W - 1u) {
+        v_r.x = -v_c.x;
+    }
+    if (gid.y == 0u) {
+        v_d.y = select(-v_c.y, v_c.y, v_c.y > 0.0);
+    } else if (gid.y == SIM_H - 1u) {
+        v_u = v_c;
+    }
+
+    let div = 0.5 * ((v_r.x - v_l.x) + (v_u.y - v_d.y));
+    let p_warm = select(press_out[idx].x * 0.72, 0.0, gid.y == SIM_H - 1u);
+    press_out[idx] = vec4<f32>(safe_f32(p_warm, 80.0), safe_f32(div, 80.0), 0.0, 0.0);
+}
+
+fn pressure_sor_step(gid: vec3<u32>, parity: u32) {
+    if (gid.x >= SIM_W || gid.y >= SIM_H) {
+        return;
+    }
+    if (((gid.x + gid.y) & 1u) != parity) {
+        return;
+    }
+    let ix = i32(gid.x);
+    let iy = i32(gid.y);
+    let idx = gid.y * SIM_W + gid.x;
+    let cur = press_out[idx];
+
+    if (gid.y == SIM_H - 1u) {
+        press_out[idx] = vec4<f32>(0.0, cur.y, 0.0, 0.0);
+        return;
+    }
+
+    let p_l = press_out[sim_idx(ix - 1, iy)].x;
+    let p_r = press_out[sim_idx(ix + 1, iy)].x;
+    let p_d = press_out[sim_idx(ix, iy - 1)].x;
+    let p_u = select(press_out[sim_idx(ix, iy + 1)].x, 0.0, gid.y + 1u >= SIM_H - 1u);
+
+    let p_gs = 0.25 * (p_l + p_r + p_d + p_u - cur.y);
+    let p_new = mix(cur.x, p_gs, 1.62);
+    press_out[idx] = vec4<f32>(safe_f32(p_new, 80.0), cur.y, 0.0, 0.0);
+}
+
+@compute @workgroup_size(16, 16, 1)
+fn cs_pressure_red(@builtin(global_invocation_id) gid: vec3<u32>) {
+    pressure_sor_step(gid, 0u);
+}
+
+@compute @workgroup_size(16, 16, 1)
+fn cs_pressure_black(@builtin(global_invocation_id) gid: vec3<u32>) {
+    pressure_sor_step(gid, 1u);
+}
+
+@compute @workgroup_size(16, 16, 1)
+fn cs_project_and_curl(@builtin(global_invocation_id) gid: vec3<u32>) {
+    if (gid.x >= SIM_W || gid.y >= SIM_H) {
+        return;
+    }
+    let ix = i32(gid.x);
+    let iy = i32(gid.y);
+    let idx = gid.y * SIM_W + gid.x;
+
+    var v = vel_in[idx].xy;
+    let p_l = press_in[sim_idx(ix - 1, iy)].x;
+    let p_r = press_in[sim_idx(ix + 1, iy)].x;
+    let p_d = press_in[sim_idx(ix, iy - 1)].x;
+    let p_u = select(press_in[sim_idx(ix, iy + 1)].x, 0.0, gid.y >= SIM_H - 1u);
+
+    v.x -= 0.5 * (p_r - p_l);
+    v.y -= 0.5 * (p_u - p_d);
+
+    if (gid.x == 0u || gid.x == SIM_W - 1u) {
+        v.x = 0.0;
+        v.y *= 0.85;
+    }
+    if (gid.y == 0u || gid.y == SIM_H - 1u) {
+        v.y = max(v.y, 0.0);
+    }
+
+    let vl_y = vel_in[sim_idx(ix - 1, iy)].y;
+    let vr_y = vel_in[sim_idx(ix + 1, iy)].y;
+    let vd_x = vel_in[sim_idx(ix, iy - 1)].x;
+    let vu_x = vel_in[sim_idx(ix, iy + 1)].x;
+    let curl = 0.5 * ((vr_y - vl_y) - (vu_x - vd_x));
+
+    vel_out[idx] = safe_vec4(vec4<f32>(v.x, v.y, curl, length(v)), 120.0);
+}
+
+@compute @workgroup_size(16, 16, 1)
+fn cs_advect_dye(@builtin(global_invocation_id) gid: vec3<u32>) {
+    if (gid.x >= DYE_W || gid.y >= DYE_H) {
+        return;
+    }
+    let idx = gid.y * DYE_W + gid.x;
+    atomicStore(&sparkle_grid[idx], 0u);
+
+    let dt = clamp(params.sim_info.x, 0.004, 0.025);
+    let decay_exp = dt * 60.0;
+    let gate = clamp(params.mode_info.z, 0.0, 1.0);
+    let pos_dye = vec2<f32>(f32(gid.x) + 0.5, f32(gid.y) + 0.5);
+    let pos_vel = pos_dye * 0.5;
+
+    // RK2 advection of thermo-fluid vec4(temperature, fuel, soot, blue_radical)
+    let v0 = sample_vel_bilinear(pos_vel) * 2.0;
+    let mid_dye = pos_dye - 0.5 * dt * v0;
+    let v_mid = sample_vel_bilinear(mid_dye * 0.5) * 2.0;
+    let back_dye = pos_dye - dt * v_mid;
+
+    var thermo = max(sample_dye_bicubic_clamped(back_dye), vec4<f32>(0.0));
+    var temp = thermo.x;
+    var fuel = thermo.y;
+    var soot = thermo.z;
+    var blue_rad = thermo.w;
+
+    // Active fuel combustion feeds upward-rising flame core while cooling gas condenses into soot
+    let burn = min(fuel, 0.28 * decay_exp);
+    fuel = max(fuel - burn, 0.0) * pow(0.955, decay_exp);
+    temp += burn * 1.10;
+
+    let top_fade = select(1.0, 0.94, gid.y > DYE_H - 20u);
+    let temp_decay = pow(select(0.90, 0.968, gate > 0.05) * top_fade, decay_exp);
+    let cooled_temp = temp * temp_decay;
+    let cool_delta = max(temp - cooled_temp, 0.0);
+
+    let soot_yield = smoothstep_r(1.10, 0.22, temp) * 0.95 + 0.18;
+    let soot_decay = pow(select(0.89, 0.988, gate > 0.05) * top_fade, decay_exp);
+    soot = soot * soot_decay + cool_delta * soot_yield;
+    temp = cooled_temp;
+    blue_rad *= pow(0.86, decay_exp);
+
+    // Hearth fuel & flame injection along bottom edge (gid.y < 18)
+    if (gid.y < 18u && gate > 0.01) {
+        let time_s = params.sim_info.y;
+        for (var i = 0u; i < 16u; i = i + 1u) {
+            let em = params.emitters[i];
+            if (em.y > 0.015) {
+                let ex = em.x * f32(DYE_W);
+                let dx = pos_dye.x - ex;
+                let dy = pos_dye.y - 3.0;
+                let dist2 = (dx * dx) / 14.0 + (dy * dy) / 12.0;
+                if (dist2 < 6.0) {
+                    let w = exp(-dist2);
+                    let turb = 0.80 + 0.20 * sin(time_s * 7.5 + pos_dye.x * 0.35 + f32(i) * 1.9);
+                    let inject = em.y * gate * w * turb * decay_exp;
+                    temp = min(temp + inject * (0.34 + em.w * 0.26), 2.1);
+                    fuel = min(fuel + inject * 0.24, 1.5);
+                    if (gid.y < 8u) {
+                        blue_rad = min(blue_rad + inject * 0.28, 1.2);
+                    }
+                }
+            }
+        }
+    }
+
+    dye_out[idx] = safe_vec4(vec4<f32>(temp, fuel, soot, blue_rad), 2.2);
+}
+
+@compute @workgroup_size(256, 1, 1)
+fn cs_step_particles(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let pid = gid.x;
+    if (pid >= PARTICLE_COUNT) {
+        return;
+    }
+
+    let dt = clamp(params.sim_info.x, 0.004, 0.025);
+    let decay_exp = dt * 60.0;
+    let time_s = params.sim_info.y;
+    let gate = clamp(params.mode_info.z, 0.0, 1.0);
+    let frame_seed = u32(params.mode_info.w);
+    var p = particles[pid];
+
+    var pos = p.pos_life.xy;
+    var life = p.pos_life.z;
+    var max_life = max(p.pos_life.w, 0.1);
+    var heat = p.col_meta.x;
+    var energy = p.col_meta.y;
+    let seed = p.col_meta.z;
+
+    if (life <= 0.0 || pos.x < 1.0 || pos.x >= f32(DYE_W) - 1.0 || pos.y < 0.0 || pos.y >= f32(DYE_H) - 1.0) {
+        let h0 = pcg_hash_common(pid ^ (frame_seed * 1664525u + 1013904223u));
+        let h1 = pcg_hash_common(h0 + 0x9E3779B9u);
+        let h2 = pcg_hash_common(h1 + 0x85EBCA6Bu);
+        let r0 = f32(h0 & 0x00FFFFFFu) / f32(0x01000000);
+        let r1 = f32(h1 & 0x00FFFFFFu) / f32(0x01000000);
+        let r2 = f32(h2 & 0x00FFFFFFu) / f32(0x01000000);
+
+        let em_idx = h0 % 16u;
+        let em = params.emitters[em_idx];
+        let spawn_p = clamp((em.y * 0.12 + em.w * 0.18) * gate * decay_exp, 0.004, 0.24);
+        if (gate > 0.05 && em.y > 0.06 && r0 < spawn_p) {
+            pos = vec2<f32>(
+                clamp(em.x * f32(DYE_W) + (r1 - 0.5) * 18.0, 2.0, f32(DYE_W) - 3.0),
+                2.0 + r2 * 8.0
+            );
+            max_life = 1.8 + r1 * 2.8;
+            life = max_life;
+            heat = clamp(0.65 + em.w * 0.35, 0.0, 1.0);
+            energy = clamp(0.60 + em.y * 0.55, 0.0, 1.25);
         } else {
-            let decay_rate = select(0.045, 0.008, intensity_gate > 0.05);
-            coal_bed[x] = current + (coal_target - current) * min(decay_rate * dt_scale, 1.0);
+            p.pos_life = vec4<f32>(0.0, 0.0, 0.0, 1.0);
+            particles[pid] = p;
+            return;
         }
-
-        output_grid[idx] = min(coal_bed[x], 1.0);
-        return;
+    } else {
+        // RK2 streamline-locked advection along fire vortices + buoyant thermal rise
+        let v0 = sample_vel_bilinear(pos * 0.5) * 2.0;
+        let mid = pos + 0.5 * dt * v0;
+        let v_mid = sample_vel_bilinear(mid * 0.5) * 2.0;
+        let jitter = vec2<f32>(
+            sin(time_s * 6.5 + seed * 37.0),
+            cos(time_s * 5.2 + seed * 23.0)
+        ) * 5.0;
+        pos += (v_mid + vec2<f32>(0.0, 18.0) + jitter) * dt;
+        life -= dt;
+        heat = max(heat - dt * 0.24, 0.15);
     }
 
-    // === Hearth rows: Heat rising from the coals ===
-    if (y >= bottom - 2u) {
-        // Read previous frame's settled bottom coal row from immutable `input_grid` to eliminate
-        // cross-workgroup read/write races with row `y == bottom` updating `coal_bed[x]`.
-        let coal_heat = clamp(input_grid[bottom * w + x], 0.0, 1.0) * intensity_gate;
-        var out_val = coal_heat;
+    p.pos_life = safe_vec4(vec4<f32>(pos.x, pos.y, max(life, 0.0), max_life), 1024.0);
+    p.col_meta = vec4<f32>(heat, energy, seed, select(0.0, 1.0, life > 0.0));
+    particles[pid] = p;
 
-        if intensity_gate > 0.1 {
-            let spark_bin = 800u + (x % 200u);
-            var spark_noise = 0.0;
-            var mid_noise = 0.0;
-            let active_fft_ch = min(params.num_channels, max(params.fft_channels, 1u));
-            for (var i = 0u; i < active_fft_ch; i = i + 1u) {
-                spark_noise += length(multi_spectrum[i * 1024u + spark_bin]);
-                mid_noise += length(multi_spectrum[i * 1024u + 300u + (x % 150u)]);
-            }
+    if (life > 0.0 && pos.x >= 0.0 && pos.x < f32(DYE_W) && pos.y >= 0.0 && pos.y < f32(DYE_H)) {
+        let age = 1.0 - clamp(life / max_life, 0.0, 1.0);
+        let env = smoothstep(0.0, 0.10, age) * smoothstep_r(1.0, 0.15, age);
+        let twinkle = 0.45 + 0.55 * (0.5 + 0.5 * sin(time_s * (9.0 + seed * 9.0) + seed * 53.0));
+        let bright = clamp(env * twinkle * energy * gate, 0.0, 1.0);
 
-            if (coal_heat > 0.3 && (spark_noise * 150.0 > 0.6 || mid_noise * 90.0 > 1.6)) {
-                out_val = 6.0;
-            }
-        }
+        let bright_u16 = clamp(u32(bright * 65535.0), 1u, 65535u);
+        let heat_u8 = clamp(u32(clamp(heat, 0.0, 1.0) * 255.0), 0u, 255u);
+        let packed = (bright_u16 << 16u) | (heat_u8 << 8u) | 255u;
 
-        if (!(out_val >= -10.0 && out_val <= 10.0)) { out_val = 0.0; }
-        output_grid[idx] = out_val;
-        return;
+        let ix = clamp(u32(pos.x), 0u, DYE_W - 1u);
+        let iy = clamp(u32(pos.y), 0u, DYE_H - 1u);
+        atomicMax(&sparkle_grid[iy * DYE_W + ix], packed);
     }
-
-    // === PHYSICAL FLUID DYNAMICS SIMULATION ===
-    let p1 = vec2<f32>(f32(x), f32(y));
-    let current_val = input_grid[idx];
-
-    let heat = max(current_val, 0.0);
-    let smoke = max(-current_val, 0.0);
-
-    var buoyancy = 0.7;
-    buoyancy += heat * 6.5;
-    buoyancy += smoke * 1.5;
-    let buoyancy_vel = vec2<f32>(0.0, -1.0) * buoyancy;
-
-    let g_left = sample_grid(p1.x - 1.0, p1.y);
-    let g_right = sample_grid(p1.x + 1.0, p1.y);
-    let g_up = sample_grid(p1.x, p1.y - 1.0);
-    let g_down = sample_grid(p1.x, p1.y + 1.0);
-
-    let grad_mag = clamp(length(vec2<f32>(g_right - g_left, g_down - g_up)), 0.0, 1.0);
-
-    let curl1 = curl_noise(p1 * 0.015 - vec2<f32>(0.0, params.time * 1.5));
-    let curl2 = curl_noise(p1 * 0.04 - vec2<f32>(0.0, params.time * 3.0));
-    let raw_curl = curl1 + curl2 * 0.5;
-
-    let turbulence = raw_curl * (0.5 + grad_mag * 6.0);
-
-    let controlled_turb = turbulence * vec2<f32>(0.6, 0.2);
-    let vel = clamp(buoyancy_vel + controlled_turb, vec2<f32>(-3.0, -10.0), vec2<f32>(3.0, 2.0));
-    let jitter_seed = u32(x + y * params.width) + bitcast<u32>(params.time * 100.0);
-    let jitter = (f32(pcg_hash_common(jitter_seed) % 100u) / 100.0) - 0.5;
-
-    let dt = dt_scale;
-    let src_p = p1 - vel * dt + vec2<f32>(0.0, jitter * 2.0 * dt_scale);
-
-    var new_val = sample_grid(src_p.x, src_p.y);
-
-    if (new_val > 0.0) {
-        let base_cooling = 0.016;
-        var cooling_rate = base_cooling * params.cooling_factor;
-        if (new_val > 1.0) { cooling_rate = new_val * 0.012; }
-        cooling_rate *= dt_scale;
-
-        new_val -= cooling_rate;
-
-        if (new_val <= 0.0) {
-            new_val = -0.28;
-        }
-    } else if (new_val < 0.0) {
-        new_val += 0.005 * dt_scale;
-        if (new_val > 0.0) { new_val = 0.0; }
-    }
-
-    if (!(new_val >= -10.0 && new_val <= 10.0)) {
-        new_val = 0.0;
-    }
-
-    output_grid[idx] = new_val;
 }

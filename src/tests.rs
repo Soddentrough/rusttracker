@@ -1438,8 +1438,8 @@ fn test_gamepad_l2_r2_scrub_no_hud_collision_and_l3_r3_bindings() {
     }
     let shared_wgsl = total_wgsl - standalone_wgsl;
     assert_eq!(shared_wgsl, 2);
-    assert_eq!(standalone_wgsl, 34);
-    assert_eq!(total_wgsl, 36);
+    assert_eq!(standalone_wgsl, 35);
+    assert_eq!(total_wgsl, 37);
 
     let vis_count = crate::state::VISUALIZERS.len();
     let vis_review = include_str!("../VIS_REVIEW.md");
@@ -1620,7 +1620,8 @@ fn test_vis_review_flip_water_and_package_metadata_truthfulness() {
     let flip_water_wgsl = include_str!("shaders/flip_water_compute.wgsl");
     let water_splash_wgsl = include_str!("shaders/vis_water_splash.wgsl");
 
-    assert!(flip_water_wgsl.contains("const SOR_OMEGA: f32 = 0.75;"));
+    assert!(flip_water_wgsl.contains("const SOR_OMEGA: f32 = 1.52;"));
+    assert!(flip_water_wgsl.contains("fn cs_divergence("));
     assert!(flip_water_wgsl.contains("fn cs_pressure_0_to_1("));
     assert!(flip_water_wgsl.contains("fn cs_pressure_1_to_0("));
     assert!(flip_water_wgsl.contains("fn cs_g2p_advect_splat("));
@@ -1628,7 +1629,8 @@ fn test_vis_review_flip_water_and_package_metadata_truthfulness() {
     assert!(water_splash_wgsl.contains("fn vs_splash("));
     assert!(water_splash_wgsl.contains("splash_compact.active_indices[inst_id]"));
 
-    assert!(vis_review.contains("`SOR_OMEGA = 0.75`"));
+    assert!(vis_review.contains("`SOR_OMEGA = 1.52`"));
+    assert!(vis_review.contains("`cs_divergence`"));
     assert!(vis_review.contains("`cs_pressure_0_to_1` / `cs_pressure_1_to_0`"));
     assert!(vis_review.contains("`cs_g2p_advect_splat`"));
     assert!(vis_review.contains("`splash_compact.active_indices`"));

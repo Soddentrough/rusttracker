@@ -716,3 +716,188 @@ impl FluidScoreSimState {
         (params, lanes, substeps)
     }
 }
+
+/// Operating mode for the shared 2D Stable Fluids pool (`FluidEffectMode`).
+#[repr(u32)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FluidEffectMode {
+    FireSim = 0,
+    BiolumOcean = 1,
+    SolarPhotosphere = 2,
+    StormClouds = 3,
+    GlassWaterSubsurface = 4,
+}
+
+impl FluidScoreSimState {
+    /// Steps the shared 16-band perceptual onset-flux + spatial VU fluid driver for any
+    /// effect visualizer reusing the `Fluid2D` buffer pool (`ID 6`, `7`, `16`, `20`, `28`).
+    #[allow(clippy::too_many_arguments)]
+    pub fn step_effect(
+        &mut self,
+        mode: FluidEffectMode,
+        spectrum: &[f32],
+        channel_vus: &[f32],
+        frame_dt: f32,
+        aspect_ratio: f32,
+        is_playing: bool,
+        time_s: f32,
+        intensity_gate: f32,
+        initialized: bool,
+    ) -> (FluidScoreParams, u32) {
+        let dt = frame_dt.clamp(0.001, 0.05);
+        self.frame_seq = self.frame_seq.wrapping_add(1);
+
+        let substeps = if !initialized {
+            1
+        } else if is_playing && dt > 0.025 {
+            2
+        } else {
+            1
+        };
+        let sim_dt = dt / (substeps as f32);
+
+        let (bands, band_tilts) = compute_16_perceptual_bands(spectrum);
+        let raw_bass = (band_energy(spectrum, 1, 14) / 60.0).clamp(0.0, 1.2);
+        let raw_mids = (band_energy(spectrum, 14, 96) / 48.0).clamp(0.0, 1.2);
+        let raw_treble = (band_energy(spectrum, 96, 360) / 34.0).clamp(0.0, 1.2);
+        let raw_overall = (raw_bass * 0.42 + raw_mids * 0.36 + raw_treble * 0.22).clamp(0.0, 1.2);
+
+        let smooth_up = 1.0 - (-dt * 22.0).exp();
+        let smooth_dn = 1.0 - (-dt * 6.5).exp();
+        let track_env = |cur: &mut f32, target: f32| {
+            let k = if target > *cur { smooth_up } else { smooth_dn };
+            *cur += (target - *cur) * k;
+        };
+        let active_scale = if is_playing {
+            intensity_gate.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        track_env(&mut self.bass_env, raw_bass * active_scale);
+        track_env(&mut self.mid_env, raw_mids * active_scale);
+        track_env(&mut self.treble_env, raw_treble * active_scale);
+        track_env(&mut self.overall_env, raw_overall * active_scale);
+
+        let max_vu = channel_vus.iter().copied().fold(0.0f32, f32::max);
+        let use_spatial = max_vu > 0.01;
+
+        let mut emitters = [[0.0f32; 4]; FLUID_VOICE_COUNT];
+        for (v, voice) in self.voices.iter_mut().enumerate() {
+            let b = VOICE_TO_BAND[v];
+            let band_e = if is_playing { bands[b] } else { 0.0 };
+            let flux = (band_e - self.prev_bands[b]).max(0.0);
+
+            let frac = v as f32 / (FLUID_VOICE_COUNT - 1) as f32;
+            let spatial_mod = if use_spatial {
+                0.45 + 0.75 * sample_spatial_vu(channel_vus, frac)
+            } else {
+                1.0
+            };
+            let zone_e = (band_e * spatial_mod * active_scale).clamp(0.0, 1.0);
+
+            let centroid_shift = band_tilts[b] * 0.020 * zone_e;
+            let target_x = (voice.anchor_x + centroid_shift).clamp(0.04, 0.96);
+            let glide_k = 1.0 - (-dt * 12.0).exp();
+            voice.cur_x += (target_x - voice.cur_x) * glide_k;
+            voice.hue_x = voice.cur_x;
+
+            let env_k = if zone_e > voice.env {
+                1.0 - (-dt * 26.0).exp()
+            } else {
+                1.0 - (-dt * 7.5).exp()
+            };
+            voice.env += (zone_e - voice.env) * env_k;
+
+            if flux > 0.055 {
+                voice.onset = (voice.onset + flux * 2.2 * active_scale).min(1.0);
+            } else {
+                voice.onset *= (-dt * 6.0).exp();
+            }
+            voice.swirl_phase = (voice.swirl_phase + dt * (1.8 + voice.env * 3.5)) % TAU;
+        }
+        self.prev_bands = bands;
+
+        for (v, voice) in self.voices.iter().enumerate() {
+            let left_e = if v > 0 { self.voices[v - 1].env } else { 0.0 };
+            let right_e = if v + 1 < FLUID_VOICE_COUNT {
+                self.voices[v + 1].env
+            } else {
+                0.0
+            };
+            let local_bg = (left_e + right_e) * 0.35;
+            let prominence = (voice.env - local_bg * 0.50).max(0.0);
+            let emit_str = ((voice.env * 0.65 + prominence * 0.55 + voice.onset * 0.85)
+                * active_scale)
+                .clamp(0.0, 1.5);
+            let jet_vx = (voice.swirl_phase.sin() * (0.28 + emit_str * 0.25)).clamp(-0.9, 0.9);
+            emitters[v] = [voice.cur_x, emit_str, jet_vx, voice.onset];
+        }
+
+        let scroll_speed = if is_playing {
+            0.55 + self.overall_env * 0.25
+        } else {
+            0.0
+        };
+        self.scroll_phase = (self.scroll_phase + dt * scroll_speed) % 1000.0;
+
+        let is_silent = !is_playing || intensity_gate < 0.01 || self.overall_env < 0.01;
+        let (vorticity, dye_decay, vel_decay, buoyancy) = match mode {
+            FluidEffectMode::FireSim => (
+                5.4 + self.bass_env * 2.4,
+                if is_silent { 0.88 } else { 0.986 },
+                if is_silent { 0.92 } else { 0.984 },
+                2.2 + self.overall_env * 0.9,
+            ),
+            FluidEffectMode::BiolumOcean => (
+                4.8 + self.bass_env * 2.2,
+                if is_silent { 0.965 } else { 0.992 },
+                if is_silent { 0.96 } else { 0.988 },
+                0.0,
+            ),
+            FluidEffectMode::SolarPhotosphere => (
+                5.2 + self.bass_env * 2.6,
+                if is_silent { 0.96 } else { 0.976 },
+                if is_silent { 0.95 } else { 0.985 },
+                0.6 + self.overall_env * 0.4,
+            ),
+            FluidEffectMode::StormClouds => (
+                4.6 + self.bass_env * 2.5,
+                if is_silent { 0.982 } else { 0.993 },
+                if is_silent { 0.96 } else { 0.988 },
+                0.35 + self.mid_env * 0.35,
+            ),
+            FluidEffectMode::GlassWaterSubsurface => (
+                4.5 + self.bass_env * 2.2,
+                if is_silent { 0.94 } else { 0.993 },
+                if is_silent { 0.95 } else { 0.986 },
+                0.0,
+            ),
+        };
+
+        let params = FluidScoreParams {
+            sim_info: [
+                sim_dt,
+                time_s,
+                aspect_ratio.max(0.35),
+                intensity_gate.clamp(0.0, 1.0),
+            ],
+            audio_levels: [
+                self.bass_env,
+                self.mid_env,
+                self.treble_env,
+                self.overall_env,
+            ],
+            mode_info: [
+                self.scroll_phase,
+                (mode as u32) as f32,
+                intensity_gate.clamp(0.0, 1.0),
+                self.frame_seq as f32,
+            ],
+            fluid_cfg: [vorticity, dye_decay, vel_decay, buoyancy],
+            emitters,
+            rungs: [[0.0; 4]; FLUID_RUNG_COUNT],
+        };
+
+        (params, substeps)
+    }
+}

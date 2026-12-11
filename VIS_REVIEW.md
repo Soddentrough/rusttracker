@@ -1,6 +1,6 @@
 # RustTracker Visualization System Review
 
-> **Document Status Note:** Sections 1–6 below are the historical **`2026-07-19`** review snapshot (written when the codebase had `22` registered visualizers and `34` WGSL files). **Section 7 (`2026-11-11` Audit & Resolution Status, updated for `v0.10.0`)** at the bottom of this file reflects current ground truth: **`21` registered visualizers** (`18` enabled in default rotation) and **`36` `.wgsl` files** in `src/shaders/` (**`34` standalone Naga-validated shader modules** + `2` shared include headers `_common.wgsl` and `_glyph_font.wgsl`), implemented modularly in `crates/rt-render/src/engine/` on `wgpu 30` / `naga 30`.
+> **Document Status Note:** Sections 1–6 below are the historical **`2026-07-19`** review snapshot (written when the codebase had `22` registered visualizers and `34` WGSL files). **Section 7 (`2026-11-11` Audit & Resolution Status, updated for `v0.10.0`)** at the bottom of this file reflects current ground truth: **`21` registered visualizers** (`18` enabled in default rotation) and **`37` `.wgsl` files** in `src/shaders/` (**`35` standalone Naga-validated shader modules** + `2` shared include headers `_common.wgsl` and `_glyph_font.wgsl`), implemented modularly in `crates/rt-render/src/engine/` on `wgpu 30` / `naga 30`.
 
 Historical Review Date: 2026-07-19. Historical Scope: all 34 WGSL shaders in
 src/shaders/, the host-side visualization pipeline in src/engine.rs
@@ -319,7 +319,7 @@ P3 (aesthetics/UX):
 
 Current Registry & Shader Counts:
 - 21 visualizers registered in state.rs::VISUALIZERS (18 enabled in default rotation; IDs: 0, 25, 24, 1, 3, 4, 5, 6, 7, 13, 14, 16, 19, 20, 31, 23, 27, 28, 29, 32, 33).
-- 34 standalone WGSL shader modules + 2 shared include headers (`_common.wgsl`, `_glyph_font.wgsl`) = 36 `.wgsl` files in `src/shaders/` (all 34 standalone modules pass Naga validation with `Capabilities::empty()`; 22 unreferenced/retired `.wgsl` shaders were purged).
+- 35 standalone WGSL shader modules + 2 shared include headers (`_common.wgsl`, `_glyph_font.wgsl`) = 37 `.wgsl` files in `src/shaders/` (all 35 standalone modules pass Naga validation with `Capabilities::empty()`; 22 unreferenced/retired `.wgsl` shaders were purged).
 
 Critical Findings (Section 2):
 - [C1] Ferrofluidsim particle stride: RESOLVED (repacked to two vec4s = 32B; legacy `ferrofluidsim` and `flip_ferrofluid_compute.wgsl` shaders subsequently purged after upgrading ID 27 `vis_flip_ferrofluid.wgsl` to an analytic 3D SDF raymarched ferrofluid sculpture).
@@ -341,7 +341,7 @@ Correctness & Spec Compliance Bugs (Section 3):
 
 Performance Wins (Section 4):
 - 3D Glass Lyrics font loading & indirect draws: RESOLVED (cached via `OnceLock<Option<Vec<u8>>>` in `generate_glass_lyrics_mesh`, reused GPU mesh buffers, and GPU-compacted active splash droplet `draw_indexed_indirect` instead of unconditional 65,536-instance draws).
-- FLIP Water Jacobi solver & particle splatting: RESOLVED (damped Jacobi relaxation `SOR_OMEGA = 0.75` ($\omega = 0.75$) in `cs_pressure_0_to_1` / `cs_pressure_1_to_0` of `flip_water_compute.wgsl`, active droplet compaction into `splash_compact.active_indices` in `cs_g2p_advect_splat`, and host `draw_indexed_indirect` rendering `vs_splash` in `vis_water_splash.wgsl`).
+- FLIP Water Jacobi solver & particle splatting: RESOLVED (warm-started 3D Red-Black Gauss-Seidel SOR `SOR_OMEGA = 1.52` ($\omega = 1.52$) fed by explicit divergence pass `cs_divergence` into `cs_pressure_0_to_1` / `cs_pressure_1_to_0` of `flip_water_compute.wgsl`, active droplet compaction into `splash_compact.active_indices` in `cs_g2p_advect_splat`, and host `draw_indexed_indirect` rendering `vs_splash` in `vis_water_splash.wgsl`).
 - Waveform history upload skipping & `f16` compression: RESOLVED (gated by `history_dirty`, uploading only dirty ring rows compressed 2× via IEEE-754 `f16` packing + branchless dual-lane `unpack2x16float_compat` from 1.18 MB to 589 KB, 4 KB/row, with zero optional Naga capabilities required).
 - Video chroma upload & border blur: RESOLVED (native 2-plane `NV12`/`NV21` `Rg8Unorm` and 10-bit `P010` `Rg16Unorm` GPU uploads with zero CPU UV de-interleaving, plus a generation-gated quarter-resolution `Rgba8UnormSrgb` pre-blurred border pass replacing the per-pixel 93-fetch blur loop in `vis_video.wgsl`).
 - GPU spectrum upload & 32-channel FFT skipping: RESOLVED (gated by active visualizer and `history_dirty`).

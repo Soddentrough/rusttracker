@@ -13,6 +13,7 @@
 @group(1) @binding(0) var<uniform> camera: CameraUniforms;
 @group(2) @binding(0) var acoustic_vol_tex: texture_3d<f32>;
 @group(2) @binding(1) var acoustic_vol_sampler: sampler;
+@group(2) @binding(2) var acoustic_smoke_tex: texture_3d<f32>;
 
 struct CameraUniforms {
     view_matrix: mat4x4<f32>,
@@ -721,7 +722,9 @@ fn fs_main(in: VertexOutput3D) -> @location(0) vec4<f32> {
             for (var step_i = 0u; step_i < VOL_STEPS; step_i = step_i + 1u) {
                 let t = t_start + (f32(step_i) + jitter) * dt;
                 let wpos = ro + rd * t;
-                let vol = textureSampleLevel(acoustic_vol_tex, acoustic_vol_sampler, world_to_uvw(wpos), 0.0);
+                let uvw = world_to_uvw(wpos);
+                let vol = textureSampleLevel(acoustic_vol_tex, acoustic_vol_sampler, uvw, 0.0);
+                let adv_smoke = textureSampleLevel(acoustic_smoke_tex, acoustic_vol_sampler, uvw, 0.0);
 
                 let standing = vol.r;
                 let nodal_v = vol.g;
@@ -733,9 +736,10 @@ fn fs_main(in: VertexOutput3D) -> @location(0) vec4<f32> {
                 let wave_env = (wave_lobe * wave_lobe) * (0.12 + 0.88 * wave_crest);
                 let pressure_null = smoothstep_r(0.24, 0.04, standing);
                 let nodal_shear = pressure_null * smoothstep(0.22, 0.62, nodal_v);
+                let fluid_cloud = adv_smoke.r * (0.45 + 0.55 * adv_smoke.g);
 
                 let has_objs = obj0_e > 0.04 || obj1_e > 0.04 || obj2_e > 0.04;
-                if (wave_env > 0.02 || nodal_shear > 0.02 || has_objs) {
+                if (wave_env > 0.02 || nodal_shear > 0.02 || fluid_cloud > 0.015 || has_objs) {
                     let billow = smoke_billow_3d(wpos, audio.smooth_time);
 
                     var obj_puff = 0.0;
@@ -761,12 +765,14 @@ fn fs_main(in: VertexOutput3D) -> @location(0) vec4<f32> {
 
                     let ambient_wave_smoke = wave_env * (0.25 + 0.75 * billow) * 0.34;
                     let shear_wisp = nodal_shear * (0.22 + 0.78 * billow) * 0.18;
+                    let room_smoke_wisp = fluid_cloud * (0.42 + 0.58 * billow) * 0.62;
 
                     let near_fade = smoothstep(0.35, 1.75, t);
                     let w_wave = ambient_wave_smoke * 0.036;
                     let w_shear = shear_wisp * 0.022;
+                    let w_room_smoke = room_smoke_wisp * 0.105;
                     let w_obj = obj_puff * 0.14;
-                    let sigma_a = (w_wave + w_shear + w_obj) * near_fade;
+                    let sigma_a = (w_wave + w_shear + w_room_smoke + w_obj) * near_fade;
 
                     if (sigma_a > 0.001) {
                         let bass_w = smoothstep_r(0.36, 0.06, band);
@@ -775,12 +781,13 @@ fn fs_main(in: VertexOutput3D) -> @location(0) vec4<f32> {
                         let wave_lo = mix(vec3<f32>(0.90, 0.12, 0.28), vec3<f32>(1.00, 0.48, 0.06), crest_mix);
                         let wave_neon = mix(wave_hi, wave_lo, bass_w);
                         let nodal_neon = vec3<f32>(0.46, 0.14, 0.98);
+                        let adv_tint = mix(wave_hi, wave_lo, smoothstep_r(0.36, 0.06, adv_smoke.b));
 
-                        let total_w = w_wave + w_shear + w_obj + 1e-4;
-                        let neon_tint = (wave_neon * w_wave + nodal_neon * w_shear + obj_col_accum * 0.14) / total_w;
+                        let total_w = w_wave + w_shear + w_room_smoke + w_obj + 1e-4;
+                        let neon_tint = (wave_neon * w_wave + nodal_neon * w_shear + adv_tint * w_room_smoke + obj_col_accum * 0.14) / total_w;
                         let smoke_base = vec3<f32>(0.68, 0.74, 0.82);
-                        let smoke_col = mix(smoke_base, neon_tint, 0.50);
-                        let in_scatter = smoke_col * (0.36 + 0.34 * ambient_wave_smoke + 0.70 * obj_puff);
+                        let smoke_col = mix(smoke_base, neon_tint, 0.58);
+                        let in_scatter = smoke_col * (0.36 + 0.34 * ambient_wave_smoke + 0.62 * room_smoke_wisp + 0.70 * obj_puff);
 
                         let step_alpha = 1.0 - exp(-sigma_a * dt);
                         wave_accum += wave_trans * in_scatter * step_alpha;
@@ -813,6 +820,6 @@ fn fs_main(in: VertexOutput3D) -> @location(0) vec4<f32> {
     let fog_col = vec3<f32>(0.006, 0.008, 0.015);
     final_color = mix(final_color, fog_col, fog);
 
-    let tonemapped = aces_tonemap(final_color);
+    let tonemapped = dither_aces_8bit(final_color, in.clip_position.xy, audio.smooth_time);
     return vec4<f32>(tonemapped, 1.0);
 }

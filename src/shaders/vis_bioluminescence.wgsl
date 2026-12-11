@@ -3,6 +3,10 @@
 @group(0) @binding(0) var<uniform> audio: AudioUniforms;
 @group(1) @binding(0) var<uniform> camera: CameraUniforms;
 @group(2) @binding(0) var<storage, read> particles: array<Particle>;
+@group(2) @binding(1) var<storage, read> fluid_dye: array<vec4<f32>>;
+
+const FLUID_DYE_W: u32 = 512u;
+const FLUID_DYE_H: u32 = 288u;
 
 struct CameraUniforms {
     view_matrix: mat4x4<f32>,
@@ -95,6 +99,35 @@ fn fbm2d_biolum(p_in: vec2<f32>) -> f32 {
         a *= 0.48;
     }
     return v;
+}
+
+fn wrap_dye_coord(v: i32, size: i32) -> u32 {
+    let m = v % size;
+    return u32(select(m, m + size, m < 0));
+}
+
+fn sample_biolum_fluid_dye(world_xz: vec2<f32>) -> vec4<f32> {
+    let u = fract((world_xz.x + 24.0) / 48.0);
+    let v = fract((world_xz.y + 11.0) / 57.0);
+    let px = u * f32(FLUID_DYE_W) - 0.5;
+    let py = v * f32(FLUID_DYE_H) - 0.5;
+    let x0 = i32(floor(px));
+    let y0 = i32(floor(py));
+    let fx = px - f32(x0);
+    let fy = py - f32(y0);
+    let ux = fx * fx * (3.0 - 2.0 * fx);
+    let uy = fy * fy * (3.0 - 2.0 * fy);
+
+    let i00 = wrap_dye_coord(y0, i32(FLUID_DYE_H)) * FLUID_DYE_W + wrap_dye_coord(x0, i32(FLUID_DYE_W));
+    let i10 = wrap_dye_coord(y0, i32(FLUID_DYE_H)) * FLUID_DYE_W + wrap_dye_coord(x0 + 1, i32(FLUID_DYE_W));
+    let i01 = wrap_dye_coord(y0 + 1, i32(FLUID_DYE_H)) * FLUID_DYE_W + wrap_dye_coord(x0, i32(FLUID_DYE_W));
+    let i11 = wrap_dye_coord(y0 + 1, i32(FLUID_DYE_H)) * FLUID_DYE_W + wrap_dye_coord(x0 + 1, i32(FLUID_DYE_W));
+
+    let d00 = fluid_dye[i00];
+    let d10 = fluid_dye[i10];
+    let d01 = fluid_dye[i01];
+    let d11 = fluid_dye[i11];
+    return mix(mix(d00, d10, ux), mix(d01, d11, ux), uy);
 }
 
 fn sample_biolum_audio() -> vec4<f32> {
@@ -240,7 +273,7 @@ fn fs_bg(in: BgVertexOutput) -> @location(0) vec4<f32> {
 
     if (cam.is_top_down) {
         // Deep midnight ocean base under the displaced ocean mesh
-        return vec4<f32>(aces_tonemap(vec3<f32>(0.002, 0.009, 0.024)), 1.0);
+        return vec4<f32>(dither_aces_8bit(vec3<f32>(0.002, 0.009, 0.024), in.clip_position.xy, time), 1.0);
     }
 
     let proj_x = max(camera.proj_matrix[0][0], 0.05);
@@ -259,7 +292,7 @@ fn fs_bg(in: BgVertexOutput) -> @location(0) vec4<f32> {
         col = mix(horizon_col, deep_sea, smoothstep(0.0, 0.14, -rd.y));
     }
 
-    return vec4<f32>(aces_tonemap(col), 1.0);
+    return vec4<f32>(dither_aces_8bit(col, in.clip_position.xy, time), 1.0);
 }
 
 // =============================================================================
@@ -416,20 +449,32 @@ fn fs_ocean(in: OceanVertexOutput) -> @location(0) vec4<f32> {
     let stereo_boost = max(0.0, side_x * stereo_bias) * 0.50;
     let acoustic_wave = (bass * (0.35 + 0.65 * acoustic_ring) + stereo_boost) * smoothstep(-0.05, 0.65, wave_h);
 
-    // Domain-warped lacy dinoflagellate bioluminescent foam veins along breaking crests
+    // Advected Stable Fluids dinoflagellate wakes & sculptural filament gradients + breaking crest veins
+    let fluid_c = sample_biolum_fluid_dye(world_p.xz);
+    let fluid_dx = sample_biolum_fluid_dye(world_p.xz + vec2<f32>(0.32, 0.0)).w
+                 - sample_biolum_fluid_dye(world_p.xz - vec2<f32>(0.32, 0.0)).w;
+    let fluid_dz = sample_biolum_fluid_dye(world_p.xz + vec2<f32>(0.0, 0.32)).w
+                 - sample_biolum_fluid_dye(world_p.xz - vec2<f32>(0.0, 0.32)).w;
+    let fluid_grad = length(vec2<f32>(fluid_dx, fluid_dz));
+    let fluid_wake = clamp(fluid_c.x * 0.42 + fluid_grad * 0.32, 0.0, 0.92);
+
     let warp_uv = world_p.xz * 0.85 + vec2<f32>(time * 0.14, -time * 0.22);
-    let warp = fbm2d_biolum(warp_uv) * 1.25;
+    let warp = fbm2d_biolum(warp_uv) * 1.25 + fluid_c.y * 0.48;
     let vein_raw = fbm2d_biolum(world_p.xz * 2.15 + vec2<f32>(warp, -warp * 0.8) + vec2<f32>(0.0, -time * 0.30));
     let lacy_filaments = smoothstep(0.46, 0.85, vein_raw) + 0.28 * smoothstep(0.64, 0.92, vein_raw);
 
     let foam_gate = smoothstep(0.18, 0.70, folding + acoustic_wave * 0.32 + crest_elev * 0.16);
-    let biolum_drive = foam_gate * lacy_filaments * select(1.0, 1.22, cam.is_top_down) * (0.55 + bass * 0.52 + mids * 0.42 + treble * 0.22);
+    let crest_drive = foam_gate * lacy_filaments * select(1.0, 1.22, cam.is_top_down) * (0.55 + bass * 0.52 + mids * 0.42 + treble * 0.22);
+    let fluid_sculpt = (0.35 + 0.65 * lacy_filaments) * (0.48 + 0.52 * smoothstep(0.05, 0.75, folding + crest_elev * 0.45));
+    let biolum_drive = crest_drive + fluid_wake * mix(fluid_sculpt, 0.48 + 0.52 * lacy_filaments, select(0.0, 1.0, cam.is_top_down)) * select(0.58, 0.82, cam.is_top_down);
 
     let biolum_teal = vec3<f32>(0.012, 0.48, 0.78);
     let biolum_cyan = vec3<f32>(0.06, 0.82, 0.98);
+    let biolum_electric = vec3<f32>(0.10, 0.94, 0.86);
     let biolum_hot = vec3<f32>(0.40, 0.95, 1.0);
-    let vein_col = mix(biolum_teal, biolum_cyan, clamp(biolum_drive * 0.72, 0.0, 1.0))
+    var vein_col = mix(biolum_teal, biolum_cyan, clamp(biolum_drive * 0.72, 0.0, 1.0))
                  + biolum_hot * smoothstep(0.88, 1.60, biolum_drive) * 0.45;
+    vein_col = mix(vein_col, biolum_electric, clamp(fluid_c.z * 0.55, 0.0, 0.65));
 
     // Subtle top-down ridge illumination so overhead drone view shows sculpted 3D swells
     var topdown_ridge = vec3<f32>(0.0);
@@ -452,7 +497,7 @@ fn fs_ocean(in: OceanVertexOutput) -> @location(0) vec4<f32> {
         ocean_col = mix(ocean_col, horizon_col, fog_t);
     }
 
-    return vec4<f32>(aces_tonemap(ocean_col), 1.0);
+    return vec4<f32>(dither_aces_8bit(ocean_col, in.clip_position.xy, time), 1.0);
 }
 
 // =============================================================================

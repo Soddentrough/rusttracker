@@ -61,15 +61,14 @@ pub struct VulkanEngine {
     pub fire_uv_rect: [f32; 4],
     pub track_info_rect: Option<[f32; 4]>,
 
-    // GPU compute fire simulation
-    firesim_compute_pipeline: wgpu::ComputePipeline,
-    fire_buffer_a: wgpu::Buffer,
-    fire_buffer_b: wgpu::Buffer,
-    _fire_coal_buffer: wgpu::Buffer,
-    fire_params_buffer: wgpu::Buffer,
-    fire_bind_group_a: wgpu::BindGroup, // reads A, writes B
-    fire_bind_group_b: wgpu::BindGroup, // reads B, writes A
-    fire_ping: bool,
+    // GPU compute fire simulation (reuses shared Fluid2D buffer pool)
+    firesim_advect_vel_pipeline: wgpu::ComputePipeline,
+    firesim_divergence_pipeline: wgpu::ComputePipeline,
+    firesim_pressure_red_pipeline: wgpu::ComputePipeline,
+    firesim_pressure_black_pipeline: wgpu::ComputePipeline,
+    firesim_project_pipeline: wgpu::ComputePipeline,
+    firesim_advect_dye_pipeline: wgpu::ComputePipeline,
+    firesim_particles_pipeline: wgpu::ComputePipeline,
 
     // Authentic DOOM Fire simulation state (visualizer ID 5: Retro Fire)
     retro_fire_cells: Box<[u8; 320 * 180]>,
@@ -89,6 +88,7 @@ pub struct VulkanEngine {
     flip_water_clear_render_pipeline: wgpu::ComputePipeline,
     flip_water_p2g_pipeline: wgpu::ComputePipeline,
     flip_water_forces_pipeline: wgpu::ComputePipeline,
+    flip_water_divergence_pipeline: wgpu::ComputePipeline,
     flip_water_pressure_0_to_1_pipeline: wgpu::ComputePipeline,
     flip_water_pressure_1_to_0_pipeline: wgpu::ComputePipeline,
     flip_water_project_pipeline: wgpu::ComputePipeline,
@@ -104,7 +104,8 @@ pub struct VulkanEngine {
     _biolum_particles_buffer: wgpu::Buffer,
     biolum_compute_pipeline: wgpu::ComputePipeline,
     biolum_compute_bind_group: wgpu::BindGroup,
-    biolum_render_bind_group: wgpu::BindGroup,
+    biolum_render_bg_a: wgpu::BindGroup,
+    biolum_render_bg_b: wgpu::BindGroup,
     _biolum_render_pipeline_layout: wgpu::PipelineLayout,
     biolum_ocean_vertex_buffer: wgpu::Buffer,
     biolum_ocean_index_buffer: wgpu::Buffer,
@@ -120,14 +121,21 @@ pub struct VulkanEngine {
     acoustic_wave_clear_pipeline: wgpu::ComputePipeline,
     acoustic_wave_step_ab_pipeline: wgpu::ComputePipeline,
     acoustic_wave_step_ba_pipeline: wgpu::ComputePipeline,
+    acoustic_smoke_step_ab_pipeline: wgpu::ComputePipeline,
+    acoustic_smoke_step_ba_pipeline: wgpu::ComputePipeline,
     acoustic_wave_compute_bind_group: wgpu::BindGroup,
     _acoustic_wave_a_buffer: wgpu::Buffer,
     _acoustic_wave_b_buffer: wgpu::Buffer,
     acoustic_packed_buffer: wgpu::Buffer,
     acoustic_volume_texture: wgpu::Texture,
+    _acoustic_smoke_a_buffer: wgpu::Buffer,
+    _acoustic_smoke_b_buffer: wgpu::Buffer,
+    acoustic_smoke_packed_buffer: wgpu::Buffer,
+    acoustic_smoke_texture: wgpu::Texture,
     neon_acoustic_render_pipeline_layout_3d: wgpu::PipelineLayout,
     acoustic_render_bind_group: wgpu::BindGroup,
     acoustic_wave_initialized: bool,
+    acoustic_smoke_ping: bool,
 
     // Mechanical Flip-Disc compute & render state (visualizer ID 32)
     flip_disc_params_buffer: wgpu::Buffer,
@@ -172,11 +180,19 @@ pub struct VulkanEngine {
     fluid_project_pipeline: wgpu::ComputePipeline,
     fluid_advect_dye_pipeline: wgpu::ComputePipeline,
     fluid_particles_pipeline: wgpu::ComputePipeline,
+    fluid_fx_advect_vel_pipeline: wgpu::ComputePipeline,
+    fluid_fx_divergence_pipeline: wgpu::ComputePipeline,
+    fluid_fx_pressure_red_pipeline: wgpu::ComputePipeline,
+    fluid_fx_pressure_black_pipeline: wgpu::ComputePipeline,
+    fluid_fx_project_pipeline: wgpu::ComputePipeline,
+    fluid_fx_advect_dye_pipeline: wgpu::ComputePipeline,
+    fluid_fx_particles_pipeline: wgpu::ComputePipeline,
     fluid_score_render_pipeline_layout: wgpu::PipelineLayout,
     fluid_score_render_bg_a: wgpu::BindGroup,
     fluid_score_render_bg_b: wgpu::BindGroup,
     fluid_dye_ping: bool,
     fluid_score_initialized: bool,
+    fluid2d_owner_vis_id: Option<u32>,
     fluid_score_sim: FluidScoreSimState,
     fluid_score_pending_substeps: u32,
 
@@ -619,16 +635,28 @@ impl VulkanEngine {
         let biolum_render_bind_group_layout =
             device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some("Biolum Render Layout"),
-                entries: &[wgpu::BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Storage { read_only: true },
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
+                entries: &[
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 0,
+                        visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Storage { read_only: true },
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
                     },
-                    count: None,
-                }],
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 1,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Storage { read_only: true },
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
+                ],
             });
 
         let biolum_render_pipeline_layout =
@@ -708,6 +736,16 @@ impl VulkanEngine {
                         binding: 1,
                         visibility: wgpu::ShaderStages::FRAGMENT,
                         ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 2,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                            view_dimension: wgpu::TextureViewDimension::D3,
+                            multisampled: false,
+                        },
                         count: None,
                     },
                 ],
@@ -1390,33 +1428,7 @@ impl VulkanEngine {
             },
         );
 
-        // --- Fire Compute Pipeline ---
-        let fire_grid_size = 1024 * 576 * 4; // 1024 × 576 × f32
-        let fire_buffer_a = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("Fire Grid A"),
-            size: fire_grid_size as u64,
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
-            mapped_at_creation: false,
-        });
-        let fire_buffer_b = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("Fire Grid B"),
-            size: fire_grid_size as u64,
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
-            mapped_at_creation: false,
-        });
-        let fire_coal_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("Coal Bed"),
-            size: (1024 * 4) as u64,
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let fire_params_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("Fire Params"),
-            size: std::mem::size_of::<FireParams>() as u64,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-
+        // --- Heatmap Compute Pipeline ---
         let heatmap_compute_layout =
             device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some("heatmap_compute_layout"),
@@ -1488,137 +1500,6 @@ impl VulkanEngine {
                 label: Some("Heatmap Compute Pipeline"),
                 layout: Some(&heatmap_compute_pipeline_layout),
                 module: &heatmap_compute_shader,
-                entry_point: Some("main"),
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-                cache: pipeline_cache_ref,
-            });
-        let fire_compute_layout =
-            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-                label: Some("fire_compute_layout"),
-                entries: &[
-                    wgpu::BindGroupLayoutEntry {
-                        binding: 0,
-                        visibility: wgpu::ShaderStages::COMPUTE,
-                        ty: wgpu::BindingType::Buffer {
-                            ty: wgpu::BufferBindingType::Storage { read_only: true },
-                            has_dynamic_offset: false,
-                            min_binding_size: None,
-                        },
-                        count: None,
-                    },
-                    wgpu::BindGroupLayoutEntry {
-                        binding: 1,
-                        visibility: wgpu::ShaderStages::COMPUTE,
-                        ty: wgpu::BindingType::Buffer {
-                            ty: wgpu::BufferBindingType::Storage { read_only: false },
-                            has_dynamic_offset: false,
-                            min_binding_size: None,
-                        },
-                        count: None,
-                    },
-                    wgpu::BindGroupLayoutEntry {
-                        binding: 2,
-                        visibility: wgpu::ShaderStages::COMPUTE,
-                        ty: wgpu::BindingType::Buffer {
-                            ty: wgpu::BufferBindingType::Storage { read_only: false },
-                            has_dynamic_offset: false,
-                            min_binding_size: None,
-                        },
-                        count: None,
-                    },
-                    wgpu::BindGroupLayoutEntry {
-                        binding: 3,
-                        visibility: wgpu::ShaderStages::COMPUTE,
-                        ty: wgpu::BindingType::Buffer {
-                            ty: wgpu::BufferBindingType::Uniform,
-                            has_dynamic_offset: false,
-                            min_binding_size: None,
-                        },
-                        count: None,
-                    },
-                    wgpu::BindGroupLayoutEntry {
-                        binding: 4,
-                        visibility: wgpu::ShaderStages::COMPUTE,
-                        ty: wgpu::BindingType::Buffer {
-                            ty: wgpu::BufferBindingType::Storage { read_only: true },
-                            has_dynamic_offset: false,
-                            min_binding_size: None,
-                        },
-                        count: None,
-                    },
-                ],
-            });
-
-        let fire_bind_group_a = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("fire_bg_a"),
-            layout: &fire_compute_layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: fire_buffer_a.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: fire_buffer_b.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: fire_coal_buffer.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 3,
-                    resource: fire_params_buffer.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 4,
-                    resource: gpu_spectrum_buffer.as_entire_binding(),
-                },
-            ],
-        });
-        let fire_bind_group_b = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("fire_bg_b"),
-            layout: &fire_compute_layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: fire_buffer_b.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: fire_buffer_a.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: fire_coal_buffer.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 3,
-                    resource: fire_params_buffer.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 4,
-                    resource: gpu_spectrum_buffer.as_entire_binding(),
-                },
-            ],
-        });
-
-        let firesim_compute_source =
-            resolve_shader_includes(include_str!("../../../../src/shaders/firesim_compute.wgsl"));
-        let firesim_compute_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("FireSim Compute Shader"),
-            source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Borrowed(&firesim_compute_source)),
-        });
-        let fire_compute_pipeline_layout =
-            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-                label: Some("fire_compute_layout"),
-                bind_group_layouts: &[Some(&fire_compute_layout)],
-                immediate_size: 0,
-            });
-        let firesim_compute_pipeline =
-            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-                label: Some("FireSim Compute Pipeline"),
-                layout: Some(&fire_compute_pipeline_layout),
-                module: &firesim_compute_shader,
                 entry_point: Some("main"),
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
                 cache: pipeline_cache_ref,
@@ -1920,6 +1801,16 @@ impl VulkanEngine {
                 cache: pipeline_cache_ref,
             });
 
+        let flip_water_divergence_pipeline =
+            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some("FLIP Water Divergence"),
+                layout: Some(&flip_compute_pipeline_layout),
+                module: &flip_water_compute_shader,
+                entry_point: Some("cs_divergence"),
+                compilation_options: Default::default(),
+                cache: pipeline_cache_ref,
+            });
+
         let flip_water_pressure_0_to_1_pipeline =
             device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
                 label: Some("FLIP Water Pressure 0->1"),
@@ -2090,23 +1981,18 @@ impl VulkanEngine {
                         },
                         count: None,
                     },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 2,
+                        visibility: wgpu::ShaderStages::COMPUTE,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Storage { read_only: true },
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
                 ],
             });
-
-        let biolum_compute_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("Biolum Compute Bind Group"),
-            layout: &biolum_compute_layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: uniform_buffer.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: biolum_particles_buffer.as_entire_binding(),
-                },
-            ],
-        });
 
         let biolum_compute_source =
             resolve_shader_includes(include_str!("../../../../src/shaders/biolum_compute.wgsl"));
@@ -2131,15 +2017,6 @@ impl VulkanEngine {
                 compilation_options: Default::default(),
                 cache: pipeline_cache_ref,
             });
-
-        let biolum_render_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("Biolum Render Bind Group"),
-            layout: &biolum_render_bind_group_layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: biolum_particles_buffer.as_entire_binding(),
-            }],
-        });
         // --- End Bioluminescent Waves Setup ---
 
         let mut query_set = None;
@@ -2279,6 +2156,42 @@ impl VulkanEngine {
             min_filter: wgpu::FilterMode::Linear,
             ..Default::default()
         });
+        let acoustic_smoke_a_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Acoustic Smoke Field A"),
+            size: ACOUSTIC_GRID_VOXELS * 16,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let acoustic_smoke_b_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Acoustic Smoke Field B"),
+            size: ACOUSTIC_GRID_VOXELS * 16,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let acoustic_smoke_packed_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Acoustic Smoke Packed Buffer"),
+            size: ACOUSTIC_GRID_VOXELS * 4,
+            usage: wgpu::BufferUsages::STORAGE
+                | wgpu::BufferUsages::COPY_SRC
+                | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let acoustic_smoke_texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("Acoustic Smoke 3D Texture"),
+            size: wgpu::Extent3d {
+                width: 64,
+                height: 32,
+                depth_or_array_layers: 64,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D3,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let acoustic_smoke_view =
+            acoustic_smoke_texture.create_view(&wgpu::TextureViewDescriptor::default());
         let acoustic_render_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("Acoustic Wave Volume Render Bind Group"),
             layout: &acoustic_render_bind_group_layout,
@@ -2290,6 +2203,10 @@ impl VulkanEngine {
                 wgpu::BindGroupEntry {
                     binding: 1,
                     resource: wgpu::BindingResource::Sampler(&acoustic_volume_sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(&acoustic_smoke_view),
                 },
             ],
         });
@@ -2337,6 +2254,36 @@ impl VulkanEngine {
                         },
                         count: None,
                     },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 4,
+                        visibility: wgpu::ShaderStages::COMPUTE,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Storage { read_only: false },
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 5,
+                        visibility: wgpu::ShaderStages::COMPUTE,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Storage { read_only: false },
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 6,
+                        visibility: wgpu::ShaderStages::COMPUTE,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Storage { read_only: false },
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
                 ],
             });
         let acoustic_wave_compute_bind_group =
@@ -2359,6 +2306,18 @@ impl VulkanEngine {
                     wgpu::BindGroupEntry {
                         binding: 3,
                         resource: acoustic_packed_buffer.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 4,
+                        resource: acoustic_smoke_a_buffer.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 5,
+                        resource: acoustic_smoke_b_buffer.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 6,
+                        resource: acoustic_smoke_packed_buffer.as_entire_binding(),
                     },
                 ],
             });
@@ -2402,6 +2361,24 @@ impl VulkanEngine {
                 layout: Some(&acoustic_wave_compute_pipeline_layout),
                 module: &acoustic_wave_compute_shader,
                 entry_point: Some("cs_step_ba"),
+                compilation_options: Default::default(),
+                cache: pipeline_cache_ref,
+            });
+        let acoustic_smoke_step_ab_pipeline =
+            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some("Acoustic Smoke Step A->B Pipeline"),
+                layout: Some(&acoustic_wave_compute_pipeline_layout),
+                module: &acoustic_wave_compute_shader,
+                entry_point: Some("cs_step_smoke_ab"),
+                compilation_options: Default::default(),
+                cache: pipeline_cache_ref,
+            });
+        let acoustic_smoke_step_ba_pipeline =
+            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some("Acoustic Smoke Step B->A Pipeline"),
+                layout: Some(&acoustic_wave_compute_pipeline_layout),
+                module: &acoustic_wave_compute_shader,
+                entry_point: Some("cs_step_smoke_ba"),
                 compilation_options: Default::default(),
                 cache: pipeline_cache_ref,
             });
@@ -2908,6 +2885,109 @@ impl VulkanEngine {
         let fluid_advect_dye_pipeline = make_fluid_cp("Fluid Advect Dye", "cs_advect_dye");
         let fluid_particles_pipeline = make_fluid_cp("Fluid Particles", "cs_step_particles");
 
+        // Fire Simulation compute pipelines (ID 6, sharing Fluid2D buffer pool)
+        let firesim_compute_source =
+            resolve_shader_includes(include_str!("../../../../src/shaders/firesim_compute.wgsl"));
+        let firesim_compute_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("FireSim Compute Shader"),
+            source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Borrowed(&firesim_compute_source)),
+        });
+        let make_firesim_cp = |label: &str, entry: &str| {
+            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some(label),
+                layout: Some(&fluid_compute_pipeline_layout),
+                module: &firesim_compute_shader,
+                entry_point: Some(entry),
+                compilation_options: Default::default(),
+                cache: pipeline_cache_ref,
+            })
+        };
+        let firesim_advect_vel_pipeline =
+            make_firesim_cp("FireSim Advect Vel", "cs_advect_vel_forces");
+        let firesim_divergence_pipeline =
+            make_firesim_cp("FireSim Divergence", "cs_divergence");
+        let firesim_pressure_red_pipeline =
+            make_firesim_cp("FireSim Pressure Red", "cs_pressure_red");
+        let firesim_pressure_black_pipeline =
+            make_firesim_cp("FireSim Pressure Black", "cs_pressure_black");
+        let firesim_project_pipeline =
+            make_firesim_cp("FireSim Project", "cs_project_and_curl");
+        let firesim_advect_dye_pipeline =
+            make_firesim_cp("FireSim Advect Dye", "cs_advect_dye");
+        let firesim_particles_pipeline =
+            make_firesim_cp("FireSim Particles", "cs_step_particles");
+
+        // Shared 2D fluid effects compute pipelines (IDs 7, 16, 20, 28)
+        let fluid_fx_compute_source = resolve_shader_includes(include_str!(
+            "../../../../src/shaders/fluid_effects_compute.wgsl"
+        ));
+        let fluid_fx_compute_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("Fluid Effects Compute Shader"),
+            source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Borrowed(&fluid_fx_compute_source)),
+        });
+        let make_fluid_fx_cp = |label: &str, entry: &str| {
+            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some(label),
+                layout: Some(&fluid_compute_pipeline_layout),
+                module: &fluid_fx_compute_shader,
+                entry_point: Some(entry),
+                compilation_options: Default::default(),
+                cache: pipeline_cache_ref,
+            })
+        };
+        let fluid_fx_advect_vel_pipeline =
+            make_fluid_fx_cp("FluidFX Advect Vel", "cs_advect_vel_forces");
+        let fluid_fx_divergence_pipeline =
+            make_fluid_fx_cp("FluidFX Divergence", "cs_divergence");
+        let fluid_fx_pressure_red_pipeline =
+            make_fluid_fx_cp("FluidFX Pressure Red", "cs_pressure_red");
+        let fluid_fx_pressure_black_pipeline =
+            make_fluid_fx_cp("FluidFX Pressure Black", "cs_pressure_black");
+        let fluid_fx_project_pipeline =
+            make_fluid_fx_cp("FluidFX Project", "cs_project_and_curl");
+        let fluid_fx_advect_dye_pipeline =
+            make_fluid_fx_cp("FluidFX Advect Dye", "cs_advect_dye");
+        let fluid_fx_particles_pipeline =
+            make_fluid_fx_cp("FluidFX Particles", "cs_step_particles");
+
+        // Bioluminescent Waves bind groups referencing shared Fluid2D velocity & dye buffers
+        let biolum_compute_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Biolum Compute Bind Group"),
+            layout: &biolum_compute_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: uniform_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: biolum_particles_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: fluid_vel_a_buffer.as_entire_binding(),
+                },
+            ],
+        });
+        let make_biolum_render_bg = |label: &str, dye_buf: &wgpu::Buffer| {
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some(label),
+                layout: &biolum_render_bind_group_layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: biolum_particles_buffer.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: dye_buf.as_entire_binding(),
+                    },
+                ],
+            })
+        };
+        let biolum_render_bg_a = make_biolum_render_bg("Biolum Render BG A", &fluid_dye_a_buffer);
+        let biolum_render_bg_b = make_biolum_render_bg("Biolum Render BG B", &fluid_dye_b_buffer);
+
         // --- 3D Engine Extensions Init ---
         let mut mesh_registry = std::collections::HashMap::new();
         let mut unique_geometries = std::collections::HashSet::new();
@@ -3167,14 +3247,13 @@ impl VulkanEngine {
             heatmap_uv_rect: [0.0; 4],
             fire_uv_rect: [0.0; 4],
             track_info_rect: None,
-            firesim_compute_pipeline,
-            fire_buffer_a,
-            fire_buffer_b,
-            _fire_coal_buffer: fire_coal_buffer,
-            fire_params_buffer,
-            fire_bind_group_a,
-            fire_bind_group_b,
-            fire_ping: true,
+            firesim_advect_vel_pipeline,
+            firesim_divergence_pipeline,
+            firesim_pressure_red_pipeline,
+            firesim_pressure_black_pipeline,
+            firesim_project_pipeline,
+            firesim_advect_dye_pipeline,
+            firesim_particles_pipeline,
             retro_fire_cells: Box::new([0u8; 320 * 180]),
             retro_fire_upload: vec![0.0f32; 1024 * 576],
             retro_fire_rng: 0x12345678,
@@ -3191,6 +3270,7 @@ impl VulkanEngine {
             flip_water_clear_render_pipeline,
             flip_water_p2g_pipeline,
             flip_water_forces_pipeline,
+            flip_water_divergence_pipeline,
             flip_water_pressure_0_to_1_pipeline,
             flip_water_pressure_1_to_0_pipeline,
             flip_water_project_pipeline,
@@ -3205,7 +3285,8 @@ impl VulkanEngine {
             _biolum_particles_buffer: biolum_particles_buffer,
             biolum_compute_pipeline,
             biolum_compute_bind_group,
-            biolum_render_bind_group,
+            biolum_render_bg_a,
+            biolum_render_bg_b,
             _biolum_render_pipeline_layout: biolum_render_pipeline_layout,
             biolum_ocean_vertex_buffer,
             biolum_ocean_index_buffer,
@@ -3219,14 +3300,21 @@ impl VulkanEngine {
             acoustic_wave_clear_pipeline,
             acoustic_wave_step_ab_pipeline,
             acoustic_wave_step_ba_pipeline,
+            acoustic_smoke_step_ab_pipeline,
+            acoustic_smoke_step_ba_pipeline,
             acoustic_wave_compute_bind_group,
             _acoustic_wave_a_buffer: acoustic_wave_a_buffer,
             _acoustic_wave_b_buffer: acoustic_wave_b_buffer,
             acoustic_packed_buffer,
             acoustic_volume_texture,
+            _acoustic_smoke_a_buffer: acoustic_smoke_a_buffer,
+            _acoustic_smoke_b_buffer: acoustic_smoke_b_buffer,
+            acoustic_smoke_packed_buffer,
+            acoustic_smoke_texture,
             neon_acoustic_render_pipeline_layout_3d,
             acoustic_render_bind_group,
             acoustic_wave_initialized: false,
+            acoustic_smoke_ping: true,
 
             flip_disc_params_buffer,
             _flip_disc_wave_a_buffer: flip_disc_wave_a_buffer,
@@ -3269,11 +3357,19 @@ impl VulkanEngine {
             fluid_project_pipeline,
             fluid_advect_dye_pipeline,
             fluid_particles_pipeline,
+            fluid_fx_advect_vel_pipeline,
+            fluid_fx_divergence_pipeline,
+            fluid_fx_pressure_red_pipeline,
+            fluid_fx_pressure_black_pipeline,
+            fluid_fx_project_pipeline,
+            fluid_fx_advect_dye_pipeline,
+            fluid_fx_particles_pipeline,
             fluid_score_render_pipeline_layout,
             fluid_score_render_bg_a,
             fluid_score_render_bg_b,
             fluid_dye_ping: true,
             fluid_score_initialized: false,
+            fluid2d_owner_vis_id: None,
             fluid_score_sim: FluidScoreSimState::default(),
             fluid_score_pending_substeps: 0,
 
@@ -3436,7 +3532,7 @@ impl VulkanEngine {
                 },
                 "vs_main",
             )
-        } else if vis_def.id == 33 {
+        } else if matches!(vis_def.id, 6 | 7 | 16 | 28 | 33) {
             (
                 &self.fluid_score_render_pipeline_layout,
                 Vec::new(),
@@ -3648,7 +3744,7 @@ impl VulkanEngine {
                     self.device
                         .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                             label: Some("Biolum 3D Ocean Surface Pipeline"),
-                            layout: Some(&self.render_pipeline_layout_3d),
+                            layout: Some(&self._biolum_render_pipeline_layout),
                             vertex: wgpu::VertexState {
                                 module: &shader,
                                 entry_point: Some("vs_ocean"),
@@ -4545,6 +4641,11 @@ impl VulkanEngine {
                 bytemuck::cast_slice(&[fd_params]),
             );
         }
+        let uses_fluid2d = matches!(vis_def.id, 6 | 7 | 16 | 20 | 28 | 33);
+        if uses_fluid2d && self.fluid2d_owner_vis_id != Some(vis_def.id) {
+            self.fluid_score_initialized = false;
+            self.fluid2d_owner_vis_id = Some(vis_def.id);
+        }
         if vis_def.id == 33 {
             let (fs_params, fs_lanes, substeps) = self.fluid_score_sim.step(
                 &state.spectrum_data,
@@ -4569,6 +4670,37 @@ impl VulkanEngine {
                 &self.fluid_score_lanes_buffer,
                 0,
                 bytemuck::cast_slice(&fs_lanes),
+            );
+        } else if let Some(fx_mode) = match vis_def.id {
+            6 => Some(FluidEffectMode::FireSim),
+            7 => Some(FluidEffectMode::SolarPhotosphere),
+            16 => Some(FluidEffectMode::StormClouds),
+            20 => Some(FluidEffectMode::BiolumOcean),
+            28 => Some(FluidEffectMode::GlassWaterSubsurface),
+            _ => None,
+        } {
+            let intensity_gate = if vis_def.id == 6 {
+                self.fire_intensity
+            } else {
+                1.0
+            };
+            let is_playing_fx = !state.is_paused && !state.track_ended;
+            let (fx_params, substeps) = self.fluid_score_sim.step_effect(
+                fx_mode,
+                &state.spectrum_data,
+                &state.channel_vus,
+                frame_dt,
+                self.last_aspect_ratio,
+                is_playing_fx,
+                uniforms.smooth_time,
+                intensity_gate,
+                self.fluid_score_initialized,
+            );
+            self.fluid_score_pending_substeps = substeps;
+            self.queue.write_buffer(
+                &self.fluid_score_params_buffer,
+                0,
+                bytemuck::cast_slice(&[fx_params]),
             );
         }
         if vis_def.requires_acoustic_waves {
@@ -4755,64 +4887,19 @@ impl VulkanEngine {
         uniforms.waveform_history_ring_base = self.waveform_ring_base;
         self.pending_uniforms = Some(uniforms);
 
-        if vis_def.requires_fire && (!state.is_paused || self.fire_intensity > 0.001) {
-            if vis_def.id == 5 {
-                let start_sim = std::time::Instant::now();
-                self.update_retro_fire(state, &uniforms);
-                let elapsed_us = start_sim.elapsed().as_micros() as f32;
-                self.cached_fire_us = Some(elapsed_us);
-            } else {
-                let bass_sum: f32 = uniforms.fire_heat[..64].iter().sum();
-                let bass = (bass_sum / 64.0 / 100.0).min(1.0);
-                let mids_sum: f32 = uniforms.fire_heat[64..512].iter().sum();
-                let mids = (mids_sum / 448.0 / 100.0).min(1.0);
-                let highs_sum: f32 = uniforms.fire_heat[512..1024].iter().sum();
-                let highs = (highs_sum / 512.0 / 100.0).min(1.0);
-
-                let n_ch = state.channel_vus.len().clamp(1, 32);
-                let lfe_idx =
-                    if (n_ch == 6 || n_ch == 8 || n_ch == 16) && state.tracker_channels.is_none() {
-                        3
-                    } else {
-                        999
-                    };
-
-                let mut fire_params = FireParams {
-                    bass,
-                    mids,
-                    highs,
-                    time: wrap_host_phase_time(self.play_time),
-                    cooling_factor: 1.0 - mids * 0.5,
-                    turb_spread_f: self.fire_intensity,
-                    width: 1024,
-                    height: 576,
-                    num_channels: ch_len as u32,
-                    lfe_idx: lfe_idx as u32,
-                    fft_channels: state.raw_audio_channels.len() as u32,
-                    dt: frame_dt,
-                    display_order: [0; 16],
-                    channels: [[0.0; 4]; 8],
-                };
-
-                for i in 0..16 {
-                    fire_params.display_order[i] = uniforms.display_order[i];
-                }
-                for i in 0..n_ch {
-                    fire_params.channels[i / 4][i % 4] = uniforms.channels[i];
-                }
-
-                self.queue.write_buffer(
-                    &self.fire_params_buffer,
-                    0,
-                    bytemuck::cast_slice(&[fire_params]),
-                );
-            }
+        if vis_def.requires_fire
+            && vis_def.id == 5
+            && (!state.is_paused || self.fire_intensity > 0.001)
+        {
+            let start_sim = std::time::Instant::now();
+            self.update_retro_fire(state, &uniforms);
+            let elapsed_us = start_sim.elapsed().as_micros() as f32;
+            self.cached_fire_us = Some(elapsed_us);
         }
 
-        // GPU spectrum is consumed only by the firesim compute (id 6) and the
-        // resynth compute (requires_resynth, id 4) — skip the 256KB upload otherwise,
-        // and only upload when new audio FFT data arrived (history_dirty)
-        if (vis_def.id == 6 || vis_def.requires_resynth)
+        // GPU spectrum is consumed only by resynth compute (requires_resynth, id 4) —
+        // skip the 256KB upload otherwise, and only upload when new audio FFT data arrived
+        if vis_def.requires_resynth
             && !state.gpu_spectrum_data.is_empty()
             && history_dirty
         {
@@ -5792,55 +5879,6 @@ impl VulkanEngine {
                 }
             };
 
-            // GPU fire compute: dispatch simulation + copy result to texture
-            if vis_def.requires_fire
-                && (!state.is_paused || self.fire_intensity > 0.001)
-                && vis_def.id == 6
-            {
-                {
-                    let mut compute_pass =
-                        encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                            label: Some("Fire Compute"),
-                            timestamp_writes: take_sim_timestamps(),
-                        });
-                    compute_pass.set_pipeline(&self.firesim_compute_pipeline);
-                    let bg = if self.fire_ping {
-                        &self.fire_bind_group_a
-                    } else {
-                        &self.fire_bind_group_b
-                    };
-                    compute_pass.set_bind_group(0, Some(bg), &[]);
-                    compute_pass.dispatch_workgroups(64, 36, 1); // 1024/16=64, 576/16=36
-                }
-                let output_buffer = if self.fire_ping {
-                    &self.fire_buffer_b
-                } else {
-                    &self.fire_buffer_a
-                };
-                encoder.copy_buffer_to_texture(
-                    wgpu::TexelCopyBufferInfo {
-                        buffer: output_buffer,
-                        layout: wgpu::TexelCopyBufferLayout {
-                            offset: 0,
-                            bytes_per_row: Some(1024 * 4),
-                            rows_per_image: Some(576),
-                        },
-                    },
-                    wgpu::TexelCopyTextureInfo {
-                        texture: &self.fire_grid_texture,
-                        mip_level: 0,
-                        origin: wgpu::Origin3d::ZERO,
-                        aspect: wgpu::TextureAspect::All,
-                    },
-                    wgpu::Extent3d {
-                        width: 1024,
-                        height: 576,
-                        depth_or_array_layers: 1,
-                    },
-                );
-                self.fire_ping = !self.fire_ping;
-            }
-
             if !state.is_paused && vis_def.requires_flip_water {
                 let mut compute_pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
                     label: Some("Acoustic FLIP Water Compute"),
@@ -5859,6 +5897,10 @@ impl VulkanEngine {
                 compute_pass.dispatch_workgroups(256, 1, 1);
 
                 compute_pass.set_pipeline(&self.flip_water_forces_pipeline);
+                compute_pass.set_bind_group(0, Some(&self.flip_compute_bind_group), &[]);
+                compute_pass.dispatch_workgroups(512, 1, 1);
+
+                compute_pass.set_pipeline(&self.flip_water_divergence_pipeline);
                 compute_pass.set_bind_group(0, Some(&self.flip_compute_bind_group), &[]);
                 compute_pass.dispatch_workgroups(512, 1, 1);
 
@@ -5889,6 +5931,114 @@ impl VulkanEngine {
                         0,
                         20,
                     );
+                }
+            }
+
+            // Shared 2D Stable Fluids compute pass (IDs 6, 7, 16, 20, 28, 33).
+            // Runs before biolum_compute_pipeline so ID 20 particles read fresh fluid_vel_a_buffer.
+            let uses_fluid2d = matches!(vis_def.id, 6 | 7 | 16 | 20 | 28 | 33);
+            let should_step_fluid2d = !state.is_paused
+                || !self.fluid_score_initialized
+                || (vis_def.id == 6 && self.fire_intensity > 0.001);
+            if uses_fluid2d && should_step_fluid2d {
+                let mut compute_pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                    label: Some("Shared Stable Fluids 2D Compute"),
+                    timestamp_writes: take_sim_timestamps(),
+                });
+                if !self.fluid_score_initialized {
+                    compute_pass.set_pipeline(&self.fluid_init_sim_pipeline);
+                    compute_pass.set_bind_group(0, Some(&self.fluid_compute_bg0_ab), &[]);
+                    compute_pass.set_bind_group(1, Some(&self.fluid_compute_bg1_ab), &[]);
+                    compute_pass.dispatch_workgroups(FLUID_SIM_WG_X, FLUID_SIM_WG_Y, 1);
+                    compute_pass.set_bind_group(0, Some(&self.fluid_compute_bg0_ba), &[]);
+                    compute_pass.dispatch_workgroups(FLUID_SIM_WG_X, FLUID_SIM_WG_Y, 1);
+
+                    compute_pass.set_pipeline(&self.fluid_init_dye_pipeline);
+                    compute_pass.set_bind_group(0, Some(&self.fluid_compute_bg0_ab), &[]);
+                    compute_pass.set_bind_group(1, Some(&self.fluid_compute_bg1_ab), &[]);
+                    compute_pass.dispatch_workgroups(FLUID_DYE_WG_X, FLUID_DYE_WG_Y, 1);
+                    compute_pass.set_bind_group(1, Some(&self.fluid_compute_bg1_ba), &[]);
+                    compute_pass.dispatch_workgroups(FLUID_DYE_WG_X, FLUID_DYE_WG_Y, 1);
+
+                    compute_pass.set_pipeline(&self.fluid_init_particles_pipeline);
+                    compute_pass.set_bind_group(1, Some(&self.fluid_compute_bg1_ab), &[]);
+                    compute_pass.dispatch_workgroups(FLUID_PARTICLE_WG, 1, 1);
+
+                    self.fluid_dye_ping = true;
+                    self.fluid_score_initialized = true;
+                }
+                if !state.is_paused || (vis_def.id == 6 && self.fire_intensity > 0.001) {
+                    let (p_adv_vel, p_div, p_red, p_blk, p_proj, p_adv_dye, p_part) =
+                        match vis_def.id {
+                            33 => (
+                                &self.fluid_advect_vel_pipeline,
+                                &self.fluid_divergence_pipeline,
+                                &self.fluid_pressure_red_pipeline,
+                                &self.fluid_pressure_black_pipeline,
+                                &self.fluid_project_pipeline,
+                                &self.fluid_advect_dye_pipeline,
+                                &self.fluid_particles_pipeline,
+                            ),
+                            6 => (
+                                &self.firesim_advect_vel_pipeline,
+                                &self.firesim_divergence_pipeline,
+                                &self.firesim_pressure_red_pipeline,
+                                &self.firesim_pressure_black_pipeline,
+                                &self.firesim_project_pipeline,
+                                &self.firesim_advect_dye_pipeline,
+                                &self.firesim_particles_pipeline,
+                            ),
+                            _ => (
+                                &self.fluid_fx_advect_vel_pipeline,
+                                &self.fluid_fx_divergence_pipeline,
+                                &self.fluid_fx_pressure_red_pipeline,
+                                &self.fluid_fx_pressure_black_pipeline,
+                                &self.fluid_fx_project_pipeline,
+                                &self.fluid_fx_advect_dye_pipeline,
+                                &self.fluid_fx_particles_pipeline,
+                            ),
+                        };
+                    let substeps = self.fluid_score_pending_substeps.clamp(1, 2);
+                    for _ in 0..substeps {
+                        let bg1_cur = if self.fluid_dye_ping {
+                            &self.fluid_compute_bg1_ab
+                        } else {
+                            &self.fluid_compute_bg1_ba
+                        };
+
+                        compute_pass.set_pipeline(p_adv_vel);
+                        compute_pass.set_bind_group(0, Some(&self.fluid_compute_bg0_ab), &[]);
+                        compute_pass.set_bind_group(1, Some(bg1_cur), &[]);
+                        compute_pass.dispatch_workgroups(FLUID_SIM_WG_X, FLUID_SIM_WG_Y, 1);
+
+                        compute_pass.set_pipeline(p_div);
+                        compute_pass.set_bind_group(0, Some(&self.fluid_compute_bg0_ba), &[]);
+                        compute_pass.dispatch_workgroups(FLUID_SIM_WG_X, FLUID_SIM_WG_Y, 1);
+
+                        compute_pass.set_bind_group(0, Some(&self.fluid_compute_bg0_ba), &[]);
+                        for _ in 0..14 {
+                            compute_pass.set_pipeline(p_red);
+                            compute_pass.dispatch_workgroups(FLUID_SIM_WG_X, FLUID_SIM_WG_Y, 1);
+                            compute_pass.set_pipeline(p_blk);
+                            compute_pass.dispatch_workgroups(FLUID_SIM_WG_X, FLUID_SIM_WG_Y, 1);
+                        }
+
+                        compute_pass.set_pipeline(p_proj);
+                        compute_pass.set_bind_group(0, Some(&self.fluid_compute_bg0_proj), &[]);
+                        compute_pass.dispatch_workgroups(FLUID_SIM_WG_X, FLUID_SIM_WG_Y, 1);
+
+                        compute_pass.set_pipeline(p_adv_dye);
+                        compute_pass.set_bind_group(0, Some(&self.fluid_compute_bg0_ab), &[]);
+                        compute_pass.set_bind_group(1, Some(bg1_cur), &[]);
+                        compute_pass.dispatch_workgroups(FLUID_DYE_WG_X, FLUID_DYE_WG_Y, 1);
+
+                        compute_pass.set_pipeline(p_part);
+                        compute_pass.set_bind_group(0, Some(&self.fluid_compute_bg0_ab), &[]);
+                        compute_pass.set_bind_group(1, Some(bg1_cur), &[]);
+                        compute_pass.dispatch_workgroups(FLUID_PARTICLE_WG, 1, 1);
+
+                        self.fluid_dye_ping = !self.fluid_dye_ping;
+                    }
                 }
             }
 
@@ -5957,78 +6107,6 @@ impl VulkanEngine {
                 }
             }
 
-            if vis_def.id == 33 && (!state.is_paused || !self.fluid_score_initialized) {
-                let mut compute_pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                    label: Some("Harmonic Fluid Score Compute"),
-                    timestamp_writes: take_sim_timestamps(),
-                });
-                if !self.fluid_score_initialized {
-                    compute_pass.set_pipeline(&self.fluid_init_sim_pipeline);
-                    compute_pass.set_bind_group(0, Some(&self.fluid_compute_bg0_ab), &[]);
-                    compute_pass.set_bind_group(1, Some(&self.fluid_compute_bg1_ab), &[]);
-                    compute_pass.dispatch_workgroups(FLUID_SIM_WG_X, FLUID_SIM_WG_Y, 1);
-                    compute_pass.set_bind_group(0, Some(&self.fluid_compute_bg0_ba), &[]);
-                    compute_pass.dispatch_workgroups(FLUID_SIM_WG_X, FLUID_SIM_WG_Y, 1);
-
-                    compute_pass.set_pipeline(&self.fluid_init_dye_pipeline);
-                    compute_pass.set_bind_group(0, Some(&self.fluid_compute_bg0_ab), &[]);
-                    compute_pass.set_bind_group(1, Some(&self.fluid_compute_bg1_ab), &[]);
-                    compute_pass.dispatch_workgroups(FLUID_DYE_WG_X, FLUID_DYE_WG_Y, 1);
-                    compute_pass.set_bind_group(1, Some(&self.fluid_compute_bg1_ba), &[]);
-                    compute_pass.dispatch_workgroups(FLUID_DYE_WG_X, FLUID_DYE_WG_Y, 1);
-
-                    compute_pass.set_pipeline(&self.fluid_init_particles_pipeline);
-                    compute_pass.set_bind_group(1, Some(&self.fluid_compute_bg1_ab), &[]);
-                    compute_pass.dispatch_workgroups(FLUID_PARTICLE_WG, 1, 1);
-
-                    self.fluid_dye_ping = true;
-                    self.fluid_score_initialized = true;
-                }
-                if !state.is_paused {
-                    let substeps = self.fluid_score_pending_substeps.clamp(1, 2);
-                    for _ in 0..substeps {
-                        let bg1_cur = if self.fluid_dye_ping {
-                            &self.fluid_compute_bg1_ab
-                        } else {
-                            &self.fluid_compute_bg1_ba
-                        };
-
-                        compute_pass.set_pipeline(&self.fluid_advect_vel_pipeline);
-                        compute_pass.set_bind_group(0, Some(&self.fluid_compute_bg0_ab), &[]);
-                        compute_pass.set_bind_group(1, Some(bg1_cur), &[]);
-                        compute_pass.dispatch_workgroups(FLUID_SIM_WG_X, FLUID_SIM_WG_Y, 1);
-
-                        compute_pass.set_pipeline(&self.fluid_divergence_pipeline);
-                        compute_pass.set_bind_group(0, Some(&self.fluid_compute_bg0_ba), &[]);
-                        compute_pass.dispatch_workgroups(FLUID_SIM_WG_X, FLUID_SIM_WG_Y, 1);
-
-                        compute_pass.set_bind_group(0, Some(&self.fluid_compute_bg0_ba), &[]);
-                        for _ in 0..14 {
-                            compute_pass.set_pipeline(&self.fluid_pressure_red_pipeline);
-                            compute_pass.dispatch_workgroups(FLUID_SIM_WG_X, FLUID_SIM_WG_Y, 1);
-                            compute_pass.set_pipeline(&self.fluid_pressure_black_pipeline);
-                            compute_pass.dispatch_workgroups(FLUID_SIM_WG_X, FLUID_SIM_WG_Y, 1);
-                        }
-
-                        compute_pass.set_pipeline(&self.fluid_project_pipeline);
-                        compute_pass.set_bind_group(0, Some(&self.fluid_compute_bg0_proj), &[]);
-                        compute_pass.dispatch_workgroups(FLUID_SIM_WG_X, FLUID_SIM_WG_Y, 1);
-
-                        compute_pass.set_pipeline(&self.fluid_advect_dye_pipeline);
-                        compute_pass.set_bind_group(0, Some(&self.fluid_compute_bg0_ab), &[]);
-                        compute_pass.set_bind_group(1, Some(bg1_cur), &[]);
-                        compute_pass.dispatch_workgroups(FLUID_DYE_WG_X, FLUID_DYE_WG_Y, 1);
-
-                        compute_pass.set_pipeline(&self.fluid_particles_pipeline);
-                        compute_pass.set_bind_group(0, Some(&self.fluid_compute_bg0_ab), &[]);
-                        compute_pass.set_bind_group(1, Some(bg1_cur), &[]);
-                        compute_pass.dispatch_workgroups(FLUID_PARTICLE_WG, 1, 1);
-
-                        self.fluid_dye_ping = !self.fluid_dye_ping;
-                    }
-                }
-            }
-
             if vis_def.requires_acoustic_waves && state.room_volume_smoke {
                 let needs_clear = !self.acoustic_wave_initialized;
                 if needs_clear || !state.is_paused {
@@ -6047,12 +6125,20 @@ impl VulkanEngine {
                             compute_pass.set_pipeline(&self.acoustic_wave_clear_pipeline);
                             compute_pass.dispatch_workgroups(8, 8, 16);
                             self.acoustic_wave_initialized = true;
+                            self.acoustic_smoke_ping = true;
                         }
                         if !state.is_paused {
                             compute_pass.set_pipeline(&self.acoustic_wave_step_ab_pipeline);
                             compute_pass.dispatch_workgroups(8, 8, 16);
                             compute_pass.set_pipeline(&self.acoustic_wave_step_ba_pipeline);
                             compute_pass.dispatch_workgroups(8, 8, 16);
+                            compute_pass.set_pipeline(if self.acoustic_smoke_ping {
+                                &self.acoustic_smoke_step_ab_pipeline
+                            } else {
+                                &self.acoustic_smoke_step_ba_pipeline
+                            });
+                            compute_pass.dispatch_workgroups(8, 8, 16);
+                            self.acoustic_smoke_ping = !self.acoustic_smoke_ping;
                         }
                     }
                     encoder.copy_buffer_to_texture(
@@ -6066,6 +6152,27 @@ impl VulkanEngine {
                         },
                         wgpu::TexelCopyTextureInfo {
                             texture: &self.acoustic_volume_texture,
+                            mip_level: 0,
+                            origin: wgpu::Origin3d::ZERO,
+                            aspect: wgpu::TextureAspect::All,
+                        },
+                        wgpu::Extent3d {
+                            width: 64,
+                            height: 32,
+                            depth_or_array_layers: 64,
+                        },
+                    );
+                    encoder.copy_buffer_to_texture(
+                        wgpu::TexelCopyBufferInfo {
+                            buffer: &self.acoustic_smoke_packed_buffer,
+                            layout: wgpu::TexelCopyBufferLayout {
+                                offset: 0,
+                                bytes_per_row: Some(64 * 4),
+                                rows_per_image: Some(32),
+                            },
+                        },
+                        wgpu::TexelCopyTextureInfo {
+                            texture: &self.acoustic_smoke_texture,
                             mip_level: 0,
                             origin: wgpu::Origin3d::ZERO,
                             aspect: wgpu::TextureAspect::All,
@@ -6137,6 +6244,11 @@ impl VulkanEngine {
             render_pass_3d.set_scissor_rect(vp_x as u32, vp_y as u32, vp_w as u32, vp_h as u32);
 
             if vis_def.id == 20 {
+                let biolum_bg = if self.fluid_dye_ping {
+                    &self.biolum_render_bg_a
+                } else {
+                    &self.biolum_render_bg_b
+                };
                 if let Some(bg_pipe) = &self.biolum_bg_pipeline {
                     render_pass_3d.set_pipeline(bg_pipe);
                     render_pass_3d.set_bind_group(0, &self.uniform_bind_group, &[]);
@@ -6147,6 +6259,7 @@ impl VulkanEngine {
                     render_pass_3d.set_pipeline(ocean_pipe);
                     render_pass_3d.set_bind_group(0, &self.uniform_bind_group, &[]);
                     render_pass_3d.set_bind_group(1, &self.camera_bind_group, &[]);
+                    render_pass_3d.set_bind_group(2, biolum_bg, &[]);
                     render_pass_3d.set_vertex_buffer(0, self.biolum_ocean_vertex_buffer.slice(..));
                     render_pass_3d.set_index_buffer(
                         self.biolum_ocean_index_buffer.slice(..),
@@ -6184,7 +6297,12 @@ impl VulkanEngine {
                 } else {
                     render_pass_3d.set_bind_group(1, &self.camera_bind_group, &[]);
                     if vis_def.id == 20 {
-                        render_pass_3d.set_bind_group(2, &self.biolum_render_bind_group, &[]);
+                        let biolum_bg = if self.fluid_dye_ping {
+                            &self.biolum_render_bg_a
+                        } else {
+                            &self.biolum_render_bg_b
+                        };
+                        render_pass_3d.set_bind_group(2, biolum_bg, &[]);
                     } else if vis_def.id == 31 {
                         render_pass_3d.set_bind_group(2, &self.acoustic_render_bind_group, &[]);
                     }
@@ -6274,7 +6392,10 @@ impl VulkanEngine {
                     render_pass.set_bind_group(0, &self.uniform_bind_group, &[]);
                     if crate::state::VISUALIZERS[mode_idx].id == 32 {
                         render_pass.set_bind_group(1, &self.flip_disc_render_bind_group, &[]);
-                    } else if crate::state::VISUALIZERS[mode_idx].id == 33 {
+                    } else if matches!(
+                        crate::state::VISUALIZERS[mode_idx].id,
+                        6 | 7 | 16 | 28 | 33
+                    ) {
                         let fluid_bg = if self.fluid_dye_ping {
                             &self.fluid_score_render_bg_a
                         } else {

@@ -56,20 +56,21 @@ fn sample_flip_surface_displacement(pos_xz: vec2<f32>) -> f32 {
     let cz = i32(v * 512.0);
 
     var sum_h = 0.0;
-    var count = 0.0;
+    var weight = 0.0;
     for (var dz = -1; dz <= 1; dz++) {
         let gz = clamp(cz + dz, 0, 511);
         for (var dx = -1; dx <= 1; dx++) {
             let gx = clamp(cx + dx, 0, 511);
             let raw = render_grid[u32(gz) * 512u + u32(gx)] >> 16u;
-            if (raw > 370u) {
-                sum_h += (f32(raw) * 0.001 - 0.37);
-                count += 1.0;
+            if (raw > 340u) {
+                let w = select(select(0.5, 0.25, dx != 0 && dz != 0), 1.0, dx == 0 && dz == 0);
+                sum_h += (f32(raw) * 0.001 - 0.37) * w;
+                weight += w;
             }
         }
     }
-    if (count > 0.0) {
-        return clamp((sum_h / count) * 0.04, 0.0, 0.06) * domain_fade;
+    if (weight > 0.0) {
+        return clamp((sum_h / weight) * 0.24, -0.06, 0.28) * domain_fade;
     }
     return 0.0;
 }
@@ -268,10 +269,12 @@ fn fs_main(in: VertexOutput3D) -> @location(0) vec4<f32> {
 
         col = mix(water_base, water_reflection, fresnel_water * 0.90 + 0.10);
 
-        // Volumetric splash mist around impact zone
+        // Volumetric splash mist & aerated foam sheen around impact zone
         let splash_dense = sample_flip_splash_density(P.xz);
-        if (splash_dense > 0.0) {
-            col += vec3<f32>(0.35, 0.70, 0.95) * min(splash_dense * 0.02, 0.40);
+        let flip_crest = max(sample_flip_surface_displacement(P.xz), 0.0);
+        let foam_glow = clamp(splash_dense * 0.032 + flip_crest * 1.4, 0.0, 0.55);
+        if (foam_glow > 0.005) {
+            col += vec3<f32>(0.42, 0.78, 1.05) * foam_glow;
         }
     } else {
         // ====================================================================
@@ -342,8 +345,9 @@ fn fs_main(in: VertexOutput3D) -> @location(0) vec4<f32> {
     let haze_col = vec3<f32>(0.003, 0.008, 0.018);
     col = mix(col, haze_col, haze * 0.75);
 
-    // ACES Tonemapping
-    col = aces_tonemap(col);
+    // ACES Tonemapping + 1/255 dither to prevent dark-studio banding
+    let t_dither = select(audio.time, audio.smooth_time, audio.smooth_time > 0.0);
+    col = dither_aces_8bit(col, in.clip_position.xy, t_dither);
 
     return vec4<f32>(col, 1.0);
 }

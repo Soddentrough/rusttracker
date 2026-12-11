@@ -1477,10 +1477,10 @@ fn test_hardware_capability_tier_and_vsync_stats_panel() {
         state.apply_gpu_capability_profile(&profile, w, h);
         assert_eq!(state.gpu_capability_tier, GpuCapabilityTier::Constrained);
         for (idx, v) in VISUALIZERS.iter().enumerate() {
-            if v.heavy_shader {
+            if v.heavy_shader || matches!(v.id, 6 | 7 | 23) {
                 assert!(
                     !state.vis_enabled[idx],
-                    "Heavy shader visualizer {} ({}) should default to unchecked on Constrained GPU {}",
+                    "Heavy or default-disabled visualizer {} ({}) should remain unchecked on Constrained GPU {}",
                     v.id, v.name, gpu_name
                 );
             } else {
@@ -2767,7 +2767,7 @@ fn test_ferrofluid_sdf_registration_and_shader() {
     let raw_src = include_str!("../../../../src/shaders/vis_flip_ferrofluid.wgsl");
     assert!(raw_src.contains("// INCLUDE: common"));
     assert!(raw_src.contains("audio._pad3"));
-    assert!(raw_src.contains("aces_tonemap"));
+    assert!(raw_src.contains("aces_tonemap") || raw_src.contains("dither_aces_8bit"));
     assert!(!raw_src.contains("@group(1)"));
     assert!(!raw_src.contains("render_grid"));
     for legacy_hack in ["pow(", "bezel_mask", "scanline", "distorted_ndc"] {

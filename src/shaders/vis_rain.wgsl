@@ -13,7 +13,50 @@
 // - Volumetric downburst virga shafts & 2D-jittered motion-blurred rain needles
 // ============================================================================
 
+struct FluidScoreParams {
+    sim_info: vec4<f32>,
+    audio_levels: vec4<f32>,
+    mode_info: vec4<f32>,
+    fluid_cfg: vec4<f32>,
+    emitters: array<vec4<f32>, 16>,
+    rungs: array<vec4<f32>, 16>,
+}
+
 @group(0) @binding(0) var<uniform> audio: AudioUniforms;
+@group(1) @binding(0) var<uniform> params: FluidScoreParams;
+@group(1) @binding(1) var<storage, read> dye_grid: array<vec4<f32>>;
+@group(1) @binding(2) var<storage, read> sparkle_grid: array<u32>;
+@group(1) @binding(3) var<storage, read> score_lanes: array<vec4<f32>>;
+
+const DYE_W: u32 = 512u;
+const DYE_H: u32 = 288u;
+
+fn wrap_storm_x(x: i32) -> u32 {
+    let m = x % i32(DYE_W);
+    return u32(select(m, m + i32(DYE_W), m < 0));
+}
+
+fn sample_storm_dye(uv: vec2<f32>) -> vec4<f32> {
+    let px = fract(uv.x) * f32(DYE_W) - 0.5;
+    let py = clamp(uv.y, 0.0, 1.0) * f32(DYE_H - 1u);
+    let x0 = i32(floor(px));
+    let y0 = clamp(i32(floor(py)), 0, i32(DYE_H) - 2);
+    let fx = px - f32(x0);
+    let fy = py - f32(y0);
+    let ux = fx * fx * (3.0 - 2.0 * fx);
+    let uy = fy * fy * (3.0 - 2.0 * fy);
+
+    let cx0 = wrap_storm_x(x0);
+    let cx1 = wrap_storm_x(x0 + 1);
+    let cy0 = u32(y0);
+    let cy1 = u32(y0 + 1);
+
+    let d00 = dye_grid[cy0 * DYE_W + cx0];
+    let d10 = dye_grid[cy0 * DYE_W + cx1];
+    let d01 = dye_grid[cy1 * DYE_W + cx0];
+    let d11 = dye_grid[cy1 * DYE_W + cx1];
+    return mix(mix(d00, d10, ux), mix(d01, d11, ux), uy);
+}
 
 // Fast pure-ALU hashes (avoids SFU sin() stalls on desktop & mobile GPUs)
 fn hash11_fast(p: f32) -> f32 {
@@ -325,34 +368,37 @@ fn eval_storm_sky(
     let m8 = m4 * m4;
     sky_col += vec3<f32>(0.10, 0.16, 0.30) * (m8 * 0.04 + m8 * m8 * m8 * 0.05);
 
-    // 2. Perspective-Foreshortened 3D Cumulonimbus Cloud Deck
+    // 2. Perspective-Foreshortened 3D Cumulonimbus Cloud Deck (Fluid-advected supercell + crisp detail)
     let cloud_persp = 1.15 + (1.0 - sky_elev) * 0.55;
     let cloud_world = vec2<f32>(p_proj.x * 1.12, (1.08 - sky_elev) * 1.65 * cloud_persp);
     let cloud_uv = cloud_world + vec2<f32>(wind_t * 0.038, -wind_t * 0.016);
 
-    let d0 = fbm_storm_cloud(cloud_uv, wind_t);
-    let eps_c = vec2<f32>(0.10, 0.0);
-    let d_macro_x = fbm_storm_cloud_macro(cloud_uv + eps_c.xy, wind_t) - d0;
-    let d_macro_y = fbm_storm_cloud_macro(cloud_uv + eps_c.yx, wind_t) - d0;
-    let cloud_normal = normalize(vec3<f32>(-d_macro_x * 2.8, -0.38, -d_macro_y * 2.8));
+    let fluid_uv = vec2<f32>(fract(cloud_uv.x * 0.22 + 0.5), clamp(cloud_uv.y * 0.34, 0.02, 0.98));
+    let c_fluid = sample_storm_dye(fluid_uv);
+    let c_fx = sample_storm_dye(fluid_uv + vec2<f32>(0.005, 0.0)).x - sample_storm_dye(fluid_uv - vec2<f32>(0.005, 0.0)).x;
+    let c_fy = sample_storm_dye(fluid_uv + vec2<f32>(0.0, 0.008)).x - sample_storm_dye(fluid_uv - vec2<f32>(0.0, 0.008)).x;
+
+    let micro_edge = noise2d_fast(cloud_uv * 2.8 + vec2<f32>(wind_t * 0.09, -wind_t * 0.04));
+    let d0 = clamp(c_fluid.x * 0.62 + c_fluid.y * 0.24 + micro_edge * 0.24, 0.0, 1.0);
+    let cloud_normal = normalize(vec3<f32>(-c_fx * 3.2, -0.38, -c_fy * 3.2));
 
     let vertical_profile = smoothstep(0.03, 0.22, sky_elev);
-    let cloud_density = smoothstep(0.26, 0.76, d0) * vertical_profile;
-    let optical_depth = cloud_density * (1.55 + (1.0 - sky_elev) * 1.25);
+    let cloud_density = smoothstep(0.24, 0.78, d0) * vertical_profile;
+    let optical_depth = cloud_density * (0.95 + (1.0 - sky_elev) * 0.85);
 
-    let transmittance = exp(-optical_depth * 2.45);
-    let powder = 1.0 - exp(-optical_depth * 4.2);
+    let transmittance = exp(-optical_depth * 1.65);
+    let powder = 1.0 - exp(-optical_depth * 3.4);
     let beer_powder = transmittance * powder * 2.15;
 
-    let cloud_dark_belly = vec3<f32>(0.0012, 0.0022, 0.0055);
-    let cloud_ambient_edge = vec3<f32>(0.022, 0.034, 0.064);
+    let cloud_dark_belly = vec3<f32>(0.002, 0.004, 0.011);
+    let cloud_ambient_edge = vec3<f32>(0.028, 0.044, 0.084);
     var cloud_col = mix(cloud_dark_belly, cloud_ambient_edge, beer_powder * (0.40 + moon_cos * 0.60));
 
-    // 3. In-Cloud Sheet Lightning (Anvil Crawler Discharges inside cloud crevices)
+    // 3. In-Cloud Sheet Lightning (Fluid-advected electrostatic charge + Anvil Crevices)
     let sheet_wave = sin(cloud_uv.x * 2.1 + wind_t * 1.1) * cos(cloud_uv.y * 1.9 - wind_t * 0.8);
-    let sheet_pocket = smoothstep(0.20, 0.85, sheet_wave * 0.5 + 0.5);
-    let internal_scatter = exp(-optical_depth * 1.55) * (1.0 - exp(-optical_depth * 3.6));
-    let sheet_glow = vec3<f32>(0.28, 0.42, 0.82) * (flash * 0.42 + sheet_energy * 0.36) * internal_scatter * sheet_pocket;
+    let sheet_pocket = smoothstep(0.18, 0.85, sheet_wave * 0.5 + 0.5) + c_fluid.z * 0.55;
+    let internal_scatter = exp(-optical_depth * 1.25) * (1.0 - exp(-optical_depth * 3.2));
+    let sheet_glow = vec3<f32>(0.30, 0.46, 0.90) * (flash * 0.45 + sheet_energy * 0.40 + c_fluid.z * 0.34) * internal_scatter * sheet_pocket;
     cloud_col += sheet_glow;
 
     // 4. Evaluate Global Staggered 3D Lightning Strikes & Volumetric Cloud Illumination
@@ -390,12 +436,12 @@ fn eval_storm_sky(
         }
     }
 
-    sky_col = mix(sky_col, cloud_col, clamp(cloud_density * 0.94, 0.0, 0.96));
+    sky_col = mix(sky_col, cloud_col, clamp(cloud_density * 0.88, 0.0, 0.90));
 
     let horizon_glow = exp(-sky_elev * 5.5);
     sky_col += vec3<f32>(0.12, 0.19, 0.38) * flash * (0.06 + 0.18 * horizon_glow);
 
-    let upper_cloud_occ = mix(1.0, 0.28 + 0.72 * transmittance, smoothstep(0.55, 0.88, p_proj.y));
+    let upper_cloud_occ = mix(1.0, 0.48 + 0.52 * transmittance, smoothstep(0.55, 0.88, p_proj.y));
     let refl_scale = select(1.0, 0.82, is_reflection);
     sky_col += bolts_hdr * upper_cloud_occ * refl_scale;
 
@@ -672,14 +718,14 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     }
     color += rain_accum;
 
-    // --- 6. Cinema Vignette, Blue-Noise Dither & ACES Filmic Tonemapping ---
+    // --- 6. Cinema Vignette, 1/255 Dither & ACES Filmic Tonemapping ---
+    let _lanes_len = arrayLength(&score_lanes);
+    let _spark_sample = sparkle_grid[0];
+    let _params_t = params.sim_info.y + f32(_spark_sample & 1u) * 0.0;
     let r2_screen = dot(uv, uv);
     let vignette = 1.0 - smoothstep(0.60, 2.10, r2_screen) * 0.32;
     color *= vignette;
 
-    let dither = (hash21_fast(in.clip_position.xy + fract(audio.smooth_time) * 137.0) - 0.5) * 0.010;
-    color += vec3<f32>(dither);
-
-    let final_col = aces_tonemap(max(color, vec3<f32>(0.0)));
+    let final_col = dither_aces_8bit(max(color, vec3<f32>(0.0)), in.clip_position.xy, audio.smooth_time + _params_t * 0.0);
     return vec4<f32>(final_col, 1.0);
 }

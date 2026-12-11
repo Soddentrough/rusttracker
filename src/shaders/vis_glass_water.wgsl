@@ -7,7 +7,63 @@
 // Multi-Directional Gravity Waves, Faraday Ripples & Acoustic Plume
 // ============================================================================
 
+struct FluidScoreParams {
+    sim_info: vec4<f32>,
+    audio_levels: vec4<f32>,
+    mode_info: vec4<f32>,
+    fluid_cfg: vec4<f32>,
+    emitters: array<vec4<f32>, 16>,
+    rungs: array<vec4<f32>, 16>,
+}
+
 @group(0) @binding(0) var<uniform> audio: AudioUniforms;
+@group(1) @binding(0) var<uniform> params: FluidScoreParams;
+@group(1) @binding(1) var<storage, read> dye_grid: array<vec4<f32>>;
+@group(1) @binding(2) var<storage, read> sparkle_grid: array<u32>;
+@group(1) @binding(3) var<storage, read> score_lanes: array<vec4<f32>>;
+
+const DYE_W: u32 = 512u;
+const DYE_H: u32 = 288u;
+
+fn sample_subsurface_dye(p: vec2<f32>) -> vec4<f32> {
+    let cx = clamp(p.x, 0.5, f32(DYE_W) - 1.5);
+    let cy = clamp(p.y, 0.5, f32(DYE_H) - 1.5);
+    let x0 = i32(floor(cx));
+    let y0 = i32(floor(cy));
+    let fx = cx - f32(x0);
+    let fy = cy - f32(y0);
+    let ux = fx * fx * (3.0 - 2.0 * fx);
+    let uy = fy * fy * (3.0 - 2.0 * fy);
+
+    let d00 = dye_grid[u32(y0) * DYE_W + u32(x0)];
+    let d10 = dye_grid[u32(y0) * DYE_W + u32(x0 + 1)];
+    let d01 = dye_grid[u32(y0 + 1) * DYE_W + u32(x0)];
+    let d11 = dye_grid[u32(y0 + 1) * DYE_W + u32(x0 + 1)];
+    return mix(mix(d00, d10, ux), mix(d01, d11, ux), uy);
+}
+
+fn sample_subsurface_motes(p_dye: vec2<f32>) -> vec3<f32> {
+    let cx = i32(floor(p_dye.x));
+    let cy = i32(floor(p_dye.y));
+    var acc = vec3<f32>(0.0);
+    for (var oy = -1; oy <= 1; oy = oy + 1) {
+        for (var ox = -1; ox <= 1; ox = ox + 1) {
+            let sx = cx + ox;
+            let sy = cy + oy;
+            if (sx >= 0 && sx < i32(DYE_W) && sy >= 0 && sy < i32(DYE_H)) {
+                let packed = sparkle_grid[u32(sy) * DYE_W + u32(sx)];
+                if (packed > 0u) {
+                    let bright = f32(packed >> 16u) / 65535.0;
+                    let center = vec2<f32>(f32(sx) + 0.5, f32(sy) + 0.5);
+                    let d = p_dye - center;
+                    let r2 = dot(d, d);
+                    acc += vec3<f32>(0.25, 0.88, 1.15) * bright * exp(-r2 * 12.0) * 1.1;
+                }
+            }
+        }
+    }
+    return acc;
+}
 
 const BASIN_FLOOR_Y: f32 = -0.35;
 const MIN_WATER_Y: f32 = 0.22;
@@ -470,7 +526,19 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         // Chromatic dispersion on refracted caustics in a single domain-warped pass
         let caustic_rgb = calculate_caustics_chromatic(floor_p, normal.xz * 0.025, time, sub_bass) * (jacobian_focus * caustic_dist_fade);
 
-        let seabed_plate = vec3<f32>(0.010, 0.022, 0.042) + caustic_rgb * 0.28 + cymatic_grid;
+        // Subsurface Stable Fluids cymatic ink currents & suspended motes seen through Snell refraction
+        let sub_uv = clamp((floor_p + 6.4) / 12.8, vec2<f32>(0.0), vec2<f32>(1.0));
+        let p_dye = sub_uv * vec2<f32>(f32(DYE_W - 1u), f32(DYE_H - 1u));
+        let sub_c = sample_subsurface_dye(p_dye);
+        let sub_dx = sample_subsurface_dye(p_dye + vec2<f32>(1.0, 0.0)).a - sample_subsurface_dye(p_dye - vec2<f32>(1.0, 0.0)).a;
+        let sub_dy = sample_subsurface_dye(p_dye + vec2<f32>(0.0, 1.0)).a - sample_subsurface_dye(p_dye - vec2<f32>(0.0, 1.0)).a;
+        let sub_grad = length(vec2<f32>(sub_dx, sub_dy));
+        let sub_d = sub_c.a;
+        let sub_chroma = sub_c.rgb / max(sub_d, 0.001);
+        let sub_ink = sub_chroma * (1.0 - exp(-sub_d * 1.15)) * (0.72 + min(sub_grad * 0.85, 0.72)) * 0.88;
+        let sub_motes = sample_subsurface_motes(p_dye) * 0.82;
+
+        let seabed_plate = vec3<f32>(0.010, 0.022, 0.042) + caustic_rgb * 0.28 + cymatic_grid + sub_ink + sub_motes;
 
         // Acoustic Center Core & Expanding Resonator Ring Luminescence
         let center_dist2 = dot(floor_p, floor_p);
@@ -496,8 +564,9 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         col = mix(water_col, bg_col, horizon_fog);
     }
 
-    // ACES Tonemapping for photorealistic HDR highlight rolloff
-    col = aces_tonemap(col);
+    // ACES Tonemapping + 1/255 dither for photorealistic HDR highlight rolloff
+    let _lanes_len = arrayLength(&score_lanes);
+    col = dither_aces_8bit(col, in.clip_position.xy, params.sim_info.y);
 
     // Subtle edge vignette
     let d_center = length(uv - vec2<f32>(0.5));

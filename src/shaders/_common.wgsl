@@ -250,3 +250,37 @@ fn read_waveform_f16_from_word(packed_word: u32, lane: u32) -> f32 {
     let pair = unpack2x16float_compat(packed_word);
     return select(pair.x, pair.y, lane != 0u);
 }
+
+fn is_finite_f32(x: f32) -> bool {
+    return (bitcast<u32>(x) & 0x7F800000u) != 0x7F800000u;
+}
+
+fn safe_f32(x: f32, lim: f32) -> f32 {
+    return select(0.0, clamp(x, -lim, lim), is_finite_f32(x));
+}
+
+fn safe_vec4(v: vec4<f32>, lim: f32) -> vec4<f32> {
+    return vec4<f32>(
+        safe_f32(v.x, lim),
+        safe_f32(v.y, lim),
+        safe_f32(v.z, lim),
+        safe_f32(v.w, lim)
+    );
+}
+
+fn catmull_rom_w(t: f32) -> vec4<f32> {
+    let t2 = t * t;
+    let t3 = t2 * t;
+    return vec4<f32>(
+        -0.5 * t + t2 - 0.5 * t3,
+        1.0 - 2.5 * t2 + 1.5 * t3,
+        0.5 * t + 2.0 * t2 - 1.5 * t3,
+        -0.5 * t2 + 0.5 * t3
+    );
+}
+
+fn dither_aces_8bit(col: vec3<f32>, frag_xy: vec2<f32>, time_s: f32) -> vec3<f32> {
+    let mapped = aces_tonemap(col);
+    let dither = (hash21_crt(frag_xy + fract(time_s) * 137.0) - 0.5) / 255.0;
+    return clamp(mapped + vec3<f32>(dither), vec3<f32>(0.0), vec3<f32>(1.0));
+}

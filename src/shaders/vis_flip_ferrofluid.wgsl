@@ -49,9 +49,15 @@ fn spec_bin(idx: u32) -> f32 {
 
 fn coil_band_raw(k: u32) -> f32 {
     // 16 log-spaced spectrum bands across ~28 Hz .. ~7 kHz (raw range 0..100)
-    let bin = 56u + (k & 15u) * 58u;
+    // with local neighbor prominence emphasis for sharper Rosensweig spike articulation.
+    let k0 = k & 15u;
+    let bin = 56u + k0 * 58u;
     let avg = (spec_bin(bin) + spec_bin(bin + 14u)) * 0.5;
-    return clamp(avg / 48.0, 0.0, 1.5);
+    let prev_b = 56u + ((k0 + 15u) & 15u) * 58u;
+    let next_b = 56u + ((k0 + 1u) & 15u) * 58u;
+    let neigh = ((spec_bin(prev_b) + spec_bin(prev_b + 14u)) + (spec_bin(next_b) + spec_bin(next_b + 14u))) * 0.25;
+    let prom = max(avg - neigh * 0.55, 0.0);
+    return clamp((avg * 0.80 + prom * 0.50) / 48.0, 0.0, 1.5);
 }
 
 fn coil_band_smooth(angle: f32) -> f32 {
@@ -705,7 +711,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         col = mix(bench_col, eval_studio_backdrop(rd), fog);
     }
 
-    col = aces_tonemap(col);
+    col = dither_aces_8bit(col, in.clip_position.xy, g_time);
 
     // Gentle optical vignette
     let d_center = length(uv - vec2<f32>(0.5));

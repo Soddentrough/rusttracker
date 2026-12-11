@@ -38,23 +38,6 @@ const DYE_W: u32 = 512u;
 const DYE_H: u32 = 288u;
 const PARTICLE_COUNT: u32 = 8192u;
 
-fn is_finite_f32(x: f32) -> bool {
-    return (bitcast<u32>(x) & 0x7F800000u) != 0x7F800000u;
-}
-
-fn safe_f32(x: f32, lim: f32) -> f32 {
-    return select(0.0, clamp(x, -lim, lim), is_finite_f32(x));
-}
-
-fn safe_vec4(v: vec4<f32>, lim: f32) -> vec4<f32> {
-    return vec4<f32>(
-        safe_f32(v.x, lim),
-        safe_f32(v.y, lim),
-        safe_f32(v.z, lim),
-        safe_f32(v.w, lim)
-    );
-}
-
 fn pitch_spectrum_color(t_in: f32) -> vec3<f32> {
     let t = clamp(t_in, 0.0, 1.0);
     let c0 = vec3<f32>(0.96, 0.07, 0.14); // Crimson Red
@@ -100,17 +83,6 @@ fn sample_vel_bilinear(p: vec2<f32>) -> vec2<f32> {
     let v11 = vel_in[sim_idx(x0 + 1, y0 + 1)].xy;
 
     return mix(mix(v00, v10, fx), mix(v01, v11, fx), fy);
-}
-
-fn catmull_rom_w(t: f32) -> vec4<f32> {
-    let t2 = t * t;
-    let t3 = t2 * t;
-    return vec4<f32>(
-        -0.5 * t + t2 - 0.5 * t3,
-        1.0 - 2.5 * t2 + 1.5 * t3,
-        0.5 * t + 2.0 * t2 - 1.5 * t3,
-        -0.5 * t2 + 0.5 * t3
-    );
 }
 
 fn dye_at(x: i32, y: i32) -> vec4<f32> {

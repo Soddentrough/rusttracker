@@ -25,8 +25,73 @@ var<private> g_high_energy: f32;
 
 // INCLUDE: common
 
+struct FluidScoreParams {
+    sim_info: vec4<f32>,
+    audio_levels: vec4<f32>,
+    mode_info: vec4<f32>,
+    fluid_cfg: vec4<f32>,
+    emitters: array<vec4<f32>, 16>,
+    rungs: array<vec4<f32>, 16>,
+}
+
 @group(0) @binding(0)
 var<uniform> audio: AudioUniforms;
+@group(1) @binding(0) var<uniform> params: FluidScoreParams;
+@group(1) @binding(1) var<storage, read> dye_grid: array<vec4<f32>>;
+@group(1) @binding(2) var<storage, read> sparkle_grid: array<u32>;
+@group(1) @binding(3) var<storage, read> score_lanes: array<vec4<f32>>;
+
+const DYE_W: u32 = 512u;
+const DYE_H: u32 = 288u;
+
+fn wrap_solar_x(x: i32) -> u32 {
+    let m = x % i32(DYE_W);
+    return u32(select(m, m + i32(DYE_W), m < 0));
+}
+
+fn sample_solar_dye(uv: vec2<f32>) -> vec4<f32> {
+    let px = fract(uv.x) * f32(DYE_W) - 0.5;
+    let py = clamp(uv.y, 0.0, 1.0) * f32(DYE_H - 1u);
+    let x0 = i32(floor(px));
+    let y0 = clamp(i32(floor(py)), 0, i32(DYE_H) - 2);
+    let fx = px - f32(x0);
+    let fy = py - f32(y0);
+    let ux = fx * fx * (3.0 - 2.0 * fx);
+    let uy = fy * fy * (3.0 - 2.0 * fy);
+
+    let cx0 = wrap_solar_x(x0);
+    let cx1 = wrap_solar_x(x0 + 1);
+    let cy0 = u32(y0);
+    let cy1 = u32(y0 + 1);
+
+    let d00 = dye_grid[cy0 * DYE_W + cx0];
+    let d10 = dye_grid[cy0 * DYE_W + cx1];
+    let d01 = dye_grid[cy1 * DYE_W + cx0];
+    let d11 = dye_grid[cy1 * DYE_W + cx1];
+    return mix(mix(d00, d10, ux), mix(d01, d11, ux), uy);
+}
+
+fn sample_solar_sparkles(uv: vec2<f32>) -> vec3<f32> {
+    let p_dye = vec2<f32>(fract(uv.x) * f32(DYE_W), clamp(uv.y, 0.0, 1.0) * f32(DYE_H - 1u));
+    let cx = i32(floor(p_dye.x));
+    let cy = i32(floor(p_dye.y));
+    var acc = vec3<f32>(0.0);
+    for (var oy = -1; oy <= 1; oy = oy + 1) {
+        for (var ox = -1; ox <= 1; ox = ox + 1) {
+            let sy = clamp(cy + oy, 0, i32(DYE_H) - 1);
+            let sx = i32(wrap_solar_x(cx + ox));
+            let packed = sparkle_grid[u32(sy) * DYE_W + u32(sx)];
+            if (packed > 0u) {
+                let bright = f32(packed >> 16u) / 65535.0;
+                let center = vec2<f32>(f32(cx + ox) + 0.5, f32(sy) + 0.5);
+                let d = p_dye - center;
+                let r2 = dot(d, d);
+                acc += vec3<f32>(1.0, 0.88, 0.42) * bright * exp(-r2 * 10.0) * 1.4;
+            }
+        }
+    }
+    return acc;
+}
 
 fn hash(n: f32) -> f32 { return fract(sin(n) * 43758.5453123); }
 
@@ -168,7 +233,7 @@ fn map(p: vec3<f32>, full_detail: bool) -> f32 {
     let dynamic_radius = BASE_RADIUS + g_bass_energy * 0.04;
     var d_sphere = r - dynamic_radius;
     if full_detail && d_sphere < 0.2 {
-        let surface_noise = snoise3(rot_p * 8.0 + vec3<f32>(audio.smooth_time * 0.12, 0.0, 0.0)) * (0.045 + g_bass_energy * 0.025);
+        let surface_noise = (snoise3(rot_p * 8.0 + vec3<f32>(audio.smooth_time * 0.12, 0.0, 0.0)) - 0.5) * (0.04 + g_bass_energy * 0.02);
         d_sphere -= surface_noise;
     }
 
@@ -218,6 +283,8 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     var final_p = vec3<f32>(0.0);
     var hit_flare_dist = 0.0;
 
+    let photosphere_ceil = BASE_RADIUS + 0.025 + g_bass_energy * 0.05;
+
     let ray_miss_dist = length(cross(ro, rd));
     // Expanded bounding cylinder (5.85 vs 5.0) so tall flares are never clipped,
     // and setup_flares() is ONLY called for rays intersecting the solar corona!
@@ -234,10 +301,10 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
             let d = map(p_current, true);
 
             let r = length(p_current);
-            if (r > BASE_RADIUS + 0.05) {
-                flare_glow += 0.05 / (1.0 + abs(d) * 40.0);
-            } else {
-                glow += 0.05 / (1.0 + abs(d) * 20.0);
+            if (r > photosphere_ceil && g_last_flare_dist < 0.18) {
+                flare_glow += 0.05 / (1.0 + abs(g_last_flare_dist) * 40.0);
+            } else if (r > BASE_RADIUS) {
+                glow += 0.04 / (1.0 + abs(d) * 20.0);
             }
 
             if (d < HIT_THRESHOLD) {
@@ -259,30 +326,55 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         let n = calcNormal(final_p);
         let r = length(final_p);
         let f_dist = hit_flare_dist;
+        let _lanes_len = arrayLength(&score_lanes);
 
-        let dark_red = vec3<f32>(0.3, 0.02, 0.0);
-        let bright_orange = vec3<f32>(1.0, 0.32 + g_bass_energy * 0.12, 0.02);
-        let hot_yellow = vec3<f32>(1.0, 0.82, 0.25) * (2.0 + g_bass_energy * 0.8);
+        let t_rot = audio.smooth_time * 0.04;
+        let sr = sin(t_rot);
+        let cr = cos(t_rot);
+        let rot_p = vec3<f32>(final_p.x * cr - final_p.z * sr, final_p.y, final_p.x * sr + final_p.z * cr);
+        let dir = normalize(rot_p);
+        let lon_u = fract(atan2(dir.z, dir.x) * 0.15915494);
+        let pole_u = fract(dir.x * 0.5 + 0.5);
+        let eq_u = mix(lon_u, pole_u, smoothstep(0.75, 0.96, abs(dir.y)));
+        let eq_v = clamp(asin(clamp(dir.y, -0.999, 0.999)) * 0.31830989 + 0.5, 0.02, 0.98);
+        let solar_uv = vec2<f32>(eq_u, eq_v);
 
-        let detail_noise = fbm(final_p * 15.0 + vec3<f32>(audio.smooth_time * 0.22));
-        var surface_col = mix(dark_red, bright_orange, smoothstep(0.3, 0.7, detail_noise));
+        let s_c = sample_solar_dye(solar_uv);
+        let s_r = sample_solar_dye(solar_uv + vec2<f32>(0.006, 0.0));
+        let s_l = sample_solar_dye(solar_uv - vec2<f32>(0.006, 0.0));
+        let s_u = sample_solar_dye(solar_uv + vec2<f32>(0.0, 0.009));
+        let s_d = sample_solar_dye(solar_uv - vec2<f32>(0.0, 0.009));
+        let grad_plasma = length(vec2<f32>(s_r.x - s_l.x, s_u.x - s_d.x));
 
-        let active_region = fbm(final_p * 2.0 - vec3<f32>(audio.smooth_time * 0.05));
-        let is_active = smoothstep(0.60 - g_bass_energy * 0.08, 0.78, active_region);
-        surface_col = mix(surface_col, hot_yellow, is_active);
+        let dark_red = vec3<f32>(0.18, 0.012, 0.002);
+        let fiery_orange = vec3<f32>(0.96, 0.26 + g_bass_energy * 0.08, 0.015);
+        let solar_gold = vec3<f32>(1.45, 0.82, 0.16);
+        let hot_core = vec3<f32>(2.10, 1.55, 0.65);
+
+        let micro_gran = snoise3(rot_p * 12.0 + vec3<f32>(audio.smooth_time * 0.18));
+        let plasma_field = clamp(
+            0.24 + s_c.x * 0.36 + s_c.w * 0.24 + grad_plasma * 0.62 + s_c.z * 0.16 + micro_gran * 0.24,
+            0.0,
+            1.35
+        );
+        var surface_col = mix(dark_red, fiery_orange, smoothstep(0.18, 0.62, plasma_field));
+        surface_col = mix(surface_col, solar_gold, smoothstep(0.56, 0.96, plasma_field));
+        surface_col = mix(surface_col, hot_core, smoothstep(0.92, 1.32, plasma_field));
+        surface_col += sample_solar_sparkles(solar_uv) * 0.50;
 
         let anchor_proximity = smoothstep_r(0.08, 0.0, f_dist);
-        let is_surface = smoothstep_r(BASE_RADIUS + 0.05, BASE_RADIUS, r);
-        let sunspot_intensity = anchor_proximity * is_surface;
+        let is_surface = smoothstep_r(photosphere_ceil + 0.03, BASE_RADIUS, r);
+        let spot_field = clamp(anchor_proximity * 0.72 + smoothstep(0.32, 0.82, s_c.y) * 0.68, 0.0, 1.0);
+        let sunspot_intensity = spot_field * is_surface;
 
-        let sunspot_color = vec3<f32>(0.01, 0.0, 0.0);
-        surface_col = mix(surface_col, sunspot_color, sunspot_intensity * 0.9);
+        let sunspot_color = vec3<f32>(0.025, 0.004, 0.001);
+        surface_col = mix(surface_col, sunspot_color, sunspot_intensity * 0.85);
 
         let fresnel = pow(1.0 - max(0.0, dot(n, -rd)), 1.5);
-        surface_col = mix(surface_col, vec3<f32>(0.12, 0.01, 0.0), fresnel * 0.9);
+        surface_col = mix(surface_col, vec3<f32>(0.16, 0.014, 0.002), fresnel * 0.84);
 
-        let is_flare = smoothstep(BASE_RADIUS + 0.02, BASE_RADIUS + 0.1, r);
-        let flare_col = vec3<f32>(1.0, 0.9, 0.6) * (4.0 + g_high_energy * 1.5);
+        let is_flare = smoothstep(photosphere_ceil, photosphere_ceil + 0.06, r) * smoothstep_r(0.08, 0.008, f_dist);
+        let flare_col = vec3<f32>(1.0, 0.86, 0.48) * (2.6 + g_high_energy * 1.1);
 
         col = mix(surface_col, flare_col, is_flare);
     }
@@ -294,13 +386,13 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let sun_bloom_color = vec3<f32>(0.85, 0.22 + g_bass_energy * 0.08, 0.02);
     col += sun_bloom_color * glow * (0.4 + streamer * g_high_energy * 0.22);
 
-    let flare_bloom_color = vec3<f32>(1.0, 0.82, 0.42);
-    col += flare_bloom_color * flare_glow * (1.5 + g_bass_energy * 0.4);
+    let flare_bloom_color = vec3<f32>(1.0, 0.72, 0.28);
+    col += flare_bloom_color * flare_glow * (0.75 + g_bass_energy * 0.28);
 
     let vignette = smoothstep_r(1.5, 0.5, length(uv));
     col *= vignette;
 
-    col = aces_tonemap(col);
+    col = dither_aces_8bit(col, in.clip_position.xy, params.sim_info.y);
 
     return vec4<f32>(col, 1.0);
 }

@@ -18,7 +18,12 @@ var<uniform> audio: AudioUniforms;
 @group(0) @binding(1)
 var<storage, read_write> particles: array<Particle>;
 
+@group(0) @binding(2)
+var<storage, read> fluid_vel: array<vec4<f32>>;
+
 const BIOLUM_PARTICLE_COUNT: u32 = 36864u;
+const FLUID_SIM_W: u32 = 256u;
+const FLUID_SIM_H: u32 = 144u;
 
 // Calibrated 5-wave directional Gerstner spectrum (shared identically with vis_bioluminescence.wgsl):
 // vec4(dir.x, dir.y, k = 2*PI/wavelength, w_smooth = exact 2-decimal angular frequency)
@@ -67,6 +72,38 @@ fn fbm2d_foam_fast(p: vec2<f32>) -> f32 {
     let n0 = noise2d_fast(p);
     let n1 = noise2d_fast(p * 2.07 + vec2<f32>(1.7, 9.2));
     return n0 * 0.65 + n1 * 0.35;
+}
+
+fn wrap_sim_coord(v: i32, size: i32) -> u32 {
+    let m = v % size;
+    return u32(select(m, m + size, m < 0));
+}
+
+fn sample_fluid_eddy_xz(world_xz: vec2<f32>) -> vec2<f32> {
+    let u = fract((world_xz.x + 24.0) / 48.0);
+    let v = fract((world_xz.y + 11.0) / 57.0);
+    let px = u * f32(FLUID_SIM_W) - 0.5;
+    let py = v * f32(FLUID_SIM_H) - 0.5;
+    let x0 = i32(floor(px));
+    let y0 = i32(floor(py));
+    let fx = px - f32(x0);
+    let fy = py - f32(y0);
+
+    let i00 = wrap_sim_coord(y0, i32(FLUID_SIM_H)) * FLUID_SIM_W + wrap_sim_coord(x0, i32(FLUID_SIM_W));
+    let i10 = wrap_sim_coord(y0, i32(FLUID_SIM_H)) * FLUID_SIM_W + wrap_sim_coord(x0 + 1, i32(FLUID_SIM_W));
+    let i01 = wrap_sim_coord(y0 + 1, i32(FLUID_SIM_H)) * FLUID_SIM_W + wrap_sim_coord(x0, i32(FLUID_SIM_W));
+    let i11 = wrap_sim_coord(y0 + 1, i32(FLUID_SIM_H)) * FLUID_SIM_W + wrap_sim_coord(x0 + 1, i32(FLUID_SIM_W));
+
+    let v_grid = mix(
+        mix(fluid_vel[i00].xy, fluid_vel[i10].xy, fx),
+        mix(fluid_vel[i01].xy, fluid_vel[i11].xy, fx),
+        fy
+    );
+    // Scale 256x144 grid cells/s into world ocean meters/s
+    return vec2<f32>(
+        safe_f32(v_grid.x * (48.0 / f32(FLUID_SIM_W)), 4.5),
+        safe_f32(v_grid.y * (57.0 / f32(FLUID_SIM_H)), 4.5)
+    );
 }
 
 fn sample_biolum_audio() -> vec4<f32> {
@@ -274,8 +311,9 @@ fn main(@builtin(global_invocation_id) global_id: vec3<u32>) {
                 }
             }
         } else if (kind == 7u) {
-            // Archetype C: Soft crest-hugging bioluminescent halo wisps (silent in calm troughs)
-            let target_vel = vec3<f32>(surf.vel_xz.x * 0.85, 0.0, surf.vel_xz.y * 0.85);
+            // Archetype C: Soft crest-hugging bioluminescent halo wisps (coupled to fluid eddies)
+            let eddy = sample_fluid_eddy_xz(pos.xz);
+            let target_vel = vec3<f32>(surf.vel_xz.x * 0.85 + eddy.x * 0.45, 0.0, surf.vel_xz.y * 0.85 + eddy.y * 0.45);
             vel = mix(vel, target_vel, clamp(dt * 6.5, 0.02, 0.30));
             pos.x += vel.x * dt;
             pos.z += vel.z * dt;
@@ -287,14 +325,16 @@ fn main(@builtin(global_invocation_id) global_id: vec3<u32>) {
                 energy = max(energy, clamp(surf.folding * 1.25 + bass * 0.45, 0.0, 1.5));
             }
         } else {
-            // Archetype A: Surface dinoflagellate plankton & lacy foam filaments
+            // Archetype A: Surface dinoflagellate plankton & lacy foam filaments advected by Stable Fluids eddies
+            let eddy = sample_fluid_eddy_xz(pos.xz);
             let curl_phase = pos.xz * 0.18 + vec2<f32>(time * 0.12, -time * 0.09);
-            let flow_drift = vec3<f32>(cos(curl_phase.y) * 0.32, 0.0, sin(curl_phase.x) * 0.24 - 0.18);
+            let flow_drift = vec3<f32>(cos(curl_phase.y) * 0.18 + eddy.x * 0.72, 0.0, sin(curl_phase.x) * 0.14 + eddy.y * 0.72);
             let target_vel = vec3<f32>(surf.vel_xz.x, 0.0, surf.vel_xz.y) + flow_drift;
             vel = mix(vel, target_vel, clamp(dt * 8.0, 0.02, 0.35));
 
+            let eddy_shear = clamp(length(eddy) * 0.42, 0.0, 0.85);
             let foam_noise = fbm2d_foam_fast(pos.xz * 1.35 + vec2<f32>(time * 0.38, time * 0.25));
-            let shear = surf.folding * (0.70 + 0.75 * foam_noise) + crest_bias * foam_noise * 0.48;
+            let shear = surf.folding * (0.70 + 0.75 * foam_noise) + crest_bias * foam_noise * 0.48 + eddy_shear * 0.45;
             let trigger = shear * (0.90 + 0.55 * mids) + audio_excite * (0.45 + 0.65 * crest_bias + 0.40 * surf.folding);
 
             energy = max(energy - dt * 0.48, 0.025);

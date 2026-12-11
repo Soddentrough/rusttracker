@@ -53,7 +53,7 @@ const CHAMBER_RADIUS: f32 = 6.0;
 const FIXED_SCALE: f32 = 512.0;
 const FLUID_DENSITY: f32 = 1.0;
 const FLIP_RATIO: f32 = 0.95; // 95% FLIP, 5% PIC
-const SOR_OMEGA: f32 = 0.75; // Stable damped Jacobi under-relaxation factor (convergent on arbitrary grids)
+const SOR_OMEGA: f32 = 1.52; // 3D Red-Black Gauss-Seidel SOR over-relaxation factor
 
 // --- Bindings ---
 @group(0) @binding(0) var<uniform> audio: AudioUniforms;
@@ -121,9 +121,6 @@ fn cs_clear(@builtin(global_invocation_id) global_id: vec3<u32>) {
     atomicStore(&grid_accum[idx].v_mom, 0);
     atomicStore(&grid_accum[idx].w_mom, 0);
     atomicStore(&grid_accum[idx].weight, 0u);
-
-    pressure_0[idx] = 0.0;
-    pressure_1[idx] = 0.0;
 }
 
 // ----------------------------------------------------------------------------
@@ -294,7 +291,7 @@ fn cs_grid_forces(@builtin(global_invocation_id) global_id: vec3<u32>) {
                 let ch_val = select(select(select(audio.channels[0].w, audio.channels[0].z, k == 2u), audio.channels[0].y, k == 1u), audio.channels[0].x, k == 0u);
                 let ch_amp = clamp(ch_val, 0.0, 1.5);
                 let falloff = exp(-dist_t2 * 0.35);
-                let transducer_force = ch_amp * 4.5 * falloff * smoothstep_r(0.1, -0.4, world_p.y);
+                let transducer_force = ch_amp * 8.5 * falloff * smoothstep_r(0.15, -0.4, world_p.y);
                 force.y += transducer_force;
             }
 
@@ -303,7 +300,7 @@ fn cs_grid_forces(@builtin(global_invocation_id) global_id: vec3<u32>) {
             let highs = clamp((audio.spectrum[8].x + audio.spectrum[12].x) / 110.0, 0.0, 1.2);
             let anim_t_wave = select(audio.time, audio.smooth_time, audio.smooth_time > 0.0);
             let standing_wave = sin(world_p.x * 1.2 + anim_t_wave * 3.5) * cos(world_p.z * 1.8 - anim_t_wave * 2.8);
-            force.y += standing_wave * (mids * 1.8 + highs * 1.2) * smoothstep(-0.15, 0.05, world_p.y);
+            force.y += standing_wave * (mids * 3.0 + highs * 1.8) * smoothstep(-0.15, 0.05, world_p.y);
 
             // --- 5. Surface Tension & Equilibrium Level Restoring ---
             let excess_h = world_p.y - (-0.18);
@@ -312,6 +309,7 @@ fn cs_grid_forces(@builtin(global_invocation_id) global_id: vec3<u32>) {
             vel += force * dt;
             let dt_scale = dt / 0.016;
             vel *= pow(0.985, dt_scale);
+            vel = safe_vec4(vec4<f32>(vel, 0.0), 35.0).xyz;
         }
     }
 
@@ -320,7 +318,7 @@ fn cs_grid_forces(@builtin(global_invocation_id) global_id: vec3<u32>) {
 }
 
 // ----------------------------------------------------------------------------
-// PASS 4A & 4B: Anisotropic Jacobi Incompressibility Pressure Solver (Ping-Pong)
+// PASS 4A & 4B: Velocity Divergence + 3D Red-Black Gauss-Seidel SOR (Warm-Started)
 // ----------------------------------------------------------------------------
 fn compute_divergence(gx: i32, gy: i32, gz: i32) -> f32 {
     let inv_cell = get_inv_cell_size();
@@ -359,23 +357,45 @@ fn compute_divergence(gx: i32, gy: i32, gz: i32) -> f32 {
 }
 
 @compute @workgroup_size(256)
-fn cs_pressure_0_to_1(@builtin(global_invocation_id) global_id: vec3<u32>) {
+fn cs_divergence(@builtin(global_invocation_id) global_id: vec3<u32>) {
     let idx = global_id.x;
     if (idx >= TOTAL_CELLS) { return; }
 
     let cell_info = grid_vel_new[idx];
     if (cell_info.w != 1.0) {
-        pressure_1[idx] = 0.0;
+        grid_vel_old[idx].w = 0.0;
+        pressure_0[idx] = 0.0;
         return;
     }
 
     let gx = i32(idx % GRID_X);
     let gy = i32((idx / GRID_X) % GRID_Y);
     let gz = i32(idx / (GRID_X * GRID_Y));
+    let dt = clamp(audio.frame_dt, 0.001, 0.033);
+    let div = compute_divergence(gx, gy, gz);
+    // Cache RHS = (rho / dt) * div(u) in grid_vel_old.w and warm-start pressure_0
+    grid_vel_old[idx].w = safe_f32((FLUID_DENSITY / dt) * div, 400.0);
+    pressure_0[idx] = safe_f32(pressure_0[idx] * 0.68, 80.0);
+}
+
+fn flip_pressure_sor_step(idx: u32, parity: u32) {
+    if (idx >= TOTAL_CELLS) { return; }
+
+    let cell_info = grid_vel_new[idx];
+    if (cell_info.w != 1.0) {
+        pressure_0[idx] = 0.0;
+        return;
+    }
+
+    let gx = i32(idx % GRID_X);
+    let gy = i32((idx / GRID_X) % GRID_Y);
+    let gz = i32(idx / (GRID_X * GRID_Y));
+    if ((u32(gx + gy + gz) & 1u) != parity) {
+        return;
+    }
 
     let rhs = grid_vel_old[idx].w;
-    // Cache rhs in grid_vel_old.w so cs_pressure_1_to_0 avoids recomputing 6-neighbor velocity divergence
-    grid_vel_old[idx].w = rhs;
+    let p_self = pressure_0[idx];
 
     let inv_c = get_inv_cell_size();
     let wx = inv_c.x * inv_c.x;
@@ -402,7 +422,7 @@ fn cs_pressure_0_to_1(@builtin(global_invocation_id) global_id: vec3<u32>) {
                 weighted_sum_p += w * pressure_0[n_idx];
                 weight_diag += w;
             } else if (n_type == 2.0) {
-                weighted_sum_p += w * pressure_0[idx];
+                weighted_sum_p += w * p_self;
                 weight_diag += w;
             } else {
                 // Free-surface (Dirichlet p = 0 in AIR)
@@ -412,70 +432,21 @@ fn cs_pressure_0_to_1(@builtin(global_invocation_id) global_id: vec3<u32>) {
     }
 
     if (weight_diag > 0.0) {
-        let p_jacobi = (weighted_sum_p - rhs) / weight_diag;
-        pressure_1[idx] = mix(pressure_0[idx], p_jacobi, SOR_OMEGA);
+        let p_gs = (weighted_sum_p - rhs) / weight_diag;
+        pressure_0[idx] = safe_f32(mix(p_self, p_gs, SOR_OMEGA), 80.0);
     } else {
-        pressure_1[idx] = 0.0;
+        pressure_0[idx] = 0.0;
     }
 }
 
 @compute @workgroup_size(256)
+fn cs_pressure_0_to_1(@builtin(global_invocation_id) global_id: vec3<u32>) {
+    flip_pressure_sor_step(global_id.x, 0u);
+}
+
+@compute @workgroup_size(256)
 fn cs_pressure_1_to_0(@builtin(global_invocation_id) global_id: vec3<u32>) {
-    let idx = global_id.x;
-    if (idx >= TOTAL_CELLS) { return; }
-
-    let cell_info = grid_vel_new[idx];
-    if (cell_info.w != 1.0) {
-        pressure_0[idx] = 0.0;
-        return;
-    }
-
-    let gx = i32(idx % GRID_X);
-    let gy = i32((idx / GRID_X) % GRID_Y);
-    let gz = i32(idx / (GRID_X * GRID_Y));
-
-    let rhs = grid_vel_old[idx].w;
-
-    let inv_c = get_inv_cell_size();
-    let wx = inv_c.x * inv_c.x;
-    let wy = inv_c.y * inv_c.y;
-    let wz = inv_c.z * inv_c.z;
-
-    var weighted_sum_p = 0.0;
-    var weight_diag = 0.0;
-
-    let neighbors = array<vec3<i32>, 6>(
-        vec3<i32>(gx + 1, gy, gz), vec3<i32>(gx - 1, gy, gz),
-        vec3<i32>(gx, gy + 1, gz), vec3<i32>(gx, gy - 1, gz),
-        vec3<i32>(gx, gy, gz + 1), vec3<i32>(gx, gy, gz - 1)
-    );
-    let weights = array<f32, 6>(wx, wx, wy, wy, wz, wz);
-
-    for (var i = 0; i < 6; i++) {
-        let nb = neighbors[i];
-        let w = weights[i];
-        if (cell_in_bounds(nb.x, nb.y, nb.z)) {
-            let n_idx = get_cell_idx(u32(nb.x), u32(nb.y), u32(nb.z));
-            let n_type = grid_vel_new[n_idx].w;
-            if (n_type == 1.0) {
-                weighted_sum_p += w * pressure_1[n_idx];
-                weight_diag += w;
-            } else if (n_type == 2.0) {
-                weighted_sum_p += w * pressure_1[idx];
-                weight_diag += w;
-            } else {
-                // Free-surface (Dirichlet p = 0 in AIR)
-                weight_diag += w;
-            }
-        }
-    }
-
-    if (weight_diag > 0.0) {
-        let p_jacobi = (weighted_sum_p - rhs) / weight_diag;
-        pressure_0[idx] = mix(pressure_1[idx], p_jacobi, SOR_OMEGA);
-    } else {
-        pressure_0[idx] = 0.0;
-    }
+    flip_pressure_sor_step(global_id.x, 1u);
 }
 
 // ----------------------------------------------------------------------------
@@ -525,6 +496,7 @@ fn cs_grid_project(@builtin(global_invocation_id) global_id: vec3<u32>) {
     );
 
     var v = cell_info.xyz - grad_p * dt;
+    v = safe_vec4(vec4<f32>(v, 0.0), 35.0).xyz;
     grid_vel_new[idx] = vec4<f32>(v, 1.0);
 }
 
@@ -599,7 +571,7 @@ fn cs_g2p_advect_splat(@builtin(global_invocation_id) global_id: vec3<u32>) {
         let excess_h = max(0.0, p.pos.y - (-0.15));
         v_cur.y -= excess_h * 10.0 * dt * ballistic_mask;
 
-        p.vel = vec4<f32>(v_cur, p.vel.w);
+        p.vel = safe_vec4(vec4<f32>(v_cur, p.vel.w), 35.0);
         p.pos = vec4<f32>(p.pos.xyz + p.vel.xyz * dt, p.pos.w);
 
         // Rectangular Basin Boundary Collisions

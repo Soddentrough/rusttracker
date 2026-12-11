@@ -11,6 +11,9 @@
 @group(0) @binding(1) var<storage, read_write> wave_a: array<vec4<f32>>;
 @group(0) @binding(2) var<storage, read_write> wave_b: array<vec4<f32>>;
 @group(0) @binding(3) var<storage, read_write> packed_vol: array<u32>;
+@group(0) @binding(4) var<storage, read_write> smoke_a: array<vec4<f32>>;
+@group(0) @binding(5) var<storage, read_write> smoke_b: array<vec4<f32>>;
+@group(0) @binding(6) var<storage, read_write> packed_smoke: array<u32>;
 
 const NX: u32 = 64u;
 const NY: u32 = 32u;
@@ -41,6 +44,37 @@ const SPEAKER_POS: array<vec3<f32>, 12> = array<vec3<f32>, 12>(
     vec3<f32>( 3.2,  4.32,  3.5), // 9: TFR
     vec3<f32>(-3.2,  4.32, -2.5), // 10: TRL
     vec3<f32>( 3.2,  4.32, -2.5)  // 11: TRR
+);
+
+// Speaker front baffle nozzles & firing directions for 3D advected smoke plumes
+const SPEAKER_NOZZLE: array<vec3<f32>, 12> = array<vec3<f32>, 12>(
+    vec3<f32>(-3.63, -0.45,  5.07),
+    vec3<f32>( 3.63, -0.45,  5.07),
+    vec3<f32>( 0.00, -0.02,  4.96),
+    vec3<f32>( 0.00, -0.82,  4.92),
+    vec3<f32>(-5.89,  0.38,  0.34),
+    vec3<f32>( 5.89,  0.38,  0.34),
+    vec3<f32>(-3.90,  0.05, -4.45),
+    vec3<f32>( 3.90,  0.05, -4.45),
+    vec3<f32>(-3.20,  4.04,  3.50),
+    vec3<f32>( 3.20,  4.04,  3.50),
+    vec3<f32>(-3.20,  4.04, -2.50),
+    vec3<f32>( 3.20,  4.04, -2.50)
+);
+
+const SPEAKER_DIR: array<vec3<f32>, 12> = array<vec3<f32>, 12>(
+    vec3<f32>( 0.371,  0.020, -0.928),
+    vec3<f32>(-0.371,  0.020, -0.928),
+    vec3<f32>( 0.000,  0.030, -1.000),
+    vec3<f32>( 0.000,  0.050, -0.999),
+    vec3<f32>( 0.887, -0.030, -0.460),
+    vec3<f32>(-0.887, -0.030, -0.460),
+    vec3<f32>( 0.658,  0.020,  0.753),
+    vec3<f32>(-0.658,  0.020,  0.753),
+    vec3<f32>( 0.000, -1.000,  0.000),
+    vec3<f32>( 0.000, -1.000,  0.000),
+    vec3<f32>( 0.000, -1.000,  0.000),
+    vec3<f32>( 0.000, -1.000,  0.000)
 );
 
 // Normalized spectral color-role coordinate [0..1] per 7.1.4 speaker role
@@ -296,7 +330,7 @@ fn fdtd_step_pressure(
     // Screened compliance (-0.008 * p_c) drains the sealed Neumann uniform DC room mode while
     // preserving exact odd symmetry on opposing phase cancellation planes.
     let vel = (p_c - p_prev) * damp + (WAVE_C2 * lap - 0.008 * p_c) * step_s2;
-    return clamp(p_c + vel + inj_pressure * step_s2, -3.5, 3.5);
+    return safe_f32(p_c + vel + inj_pressure * step_s2, 3.5);
 }
 
 @compute @workgroup_size(8, 4, 4)
@@ -308,6 +342,9 @@ fn cs_clear_waves(@builtin(global_invocation_id) gid: vec3<u32>) {
     wave_a[idx] = vec4<f32>(0.0, 0.0, 0.0, 0.5);
     wave_b[idx] = vec4<f32>(0.0, 0.0, 0.0, 0.5);
     packed_vol[idx] = pack_rgba8_unorm(vec4<f32>(0.0, 0.0, 0.5, 0.5));
+    smoke_a[idx] = vec4<f32>(0.0);
+    smoke_b[idx] = vec4<f32>(0.0);
+    packed_smoke[idx] = pack_rgba8_unorm(vec4<f32>(0.0, 0.0, 0.5, 0.0));
 }
 
 // Sub-step 1: reads p_curr from wave_a[neighbor].x and p_prev from wave_b[self].x,
@@ -446,4 +483,142 @@ fn cs_step_ba(@builtin(global_invocation_id) gid: vec3<u32>) {
     let pack_b = clamp(p_soft * 0.48 + 0.5, 0.0, 1.0);
     let pack_a = clamp(band_blend, 0.0, 1.0);
     packed_vol[idx] = pack_rgba8_unorm(vec4<f32>(pack_r, pack_g, pack_b, pack_a));
+}
+
+fn read_smoke_voxel(ix: i32, iy: i32, iz: i32, from_a: bool) -> vec4<f32> {
+    let cx = u32(clamp(ix, 0, i32(NX) - 1));
+    let cy = u32(clamp(iy, 0, i32(NY) - 1));
+    let cz = u32(clamp(iz, 0, i32(NZ) - 1));
+    let idx = voxel_idx(cx, cy, cz);
+    return select(smoke_b[idx], smoke_a[idx], from_a);
+}
+
+fn sample_smoke_trilinear(p: vec3<f32>, from_a: bool) -> vec4<f32> {
+    let cx = clamp(p.x - 0.5, 0.0, f32(NX) - 1.001);
+    let cy = clamp(p.y - 0.5, 0.0, f32(NY) - 1.001);
+    let cz = clamp(p.z - 0.5, 0.0, f32(NZ) - 1.001);
+    let x0 = i32(floor(cx));
+    let y0 = i32(floor(cy));
+    let z0 = i32(floor(cz));
+    let fx = cx - f32(x0);
+    let fy = cy - f32(y0);
+    let fz = cz - f32(z0);
+
+    let c000 = read_smoke_voxel(x0, y0, z0, from_a);
+    let c100 = read_smoke_voxel(x0 + 1, y0, z0, from_a);
+    let c010 = read_smoke_voxel(x0, y0 + 1, z0, from_a);
+    let c110 = read_smoke_voxel(x0 + 1, y0 + 1, z0, from_a);
+    let c001 = read_smoke_voxel(x0, y0, z0 + 1, from_a);
+    let c101 = read_smoke_voxel(x0 + 1, y0, z0 + 1, from_a);
+    let c011 = read_smoke_voxel(x0, y0 + 1, z0 + 1, from_a);
+    let c111 = read_smoke_voxel(x0 + 1, y0 + 1, z0 + 1, from_a);
+
+    let x00 = mix(c000, c100, fx);
+    let x10 = mix(c010, c110, fx);
+    let x01 = mix(c001, c101, fx);
+    let x11 = mix(c011, c111, fx);
+    let y0_m = mix(x00, x10, fy);
+    let y1_m = mix(x01, x11, fy);
+    return mix(y0_m, y1_m, fz);
+}
+
+fn step_smoke_voxel(gid: vec3<u32>, from_a: bool) {
+    if (gid.x >= NX || gid.y >= NY || gid.z >= NZ) {
+        return;
+    }
+    let ix = gid.x;
+    let iy = gid.y;
+    let iz = gid.z;
+    let idx = voxel_idx(ix, iy, iz);
+
+    let dt = clamp(audio.frame_dt, 0.002, 0.033);
+    let decay_exp = dt * 60.0;
+    let sim_intensity = clamp(audio.channel_phases[7].w, 0.0, 1.0);
+    let time_s = select(audio.time, audio.smooth_time, audio.smooth_time > 0.0);
+
+    // RK2 midpoint 3D advection in voxel grid coordinates
+    let pos = vec3<f32>(f32(ix) + 0.5, f32(iy) + 0.5, f32(iz) + 0.5);
+    let v0 = read_smoke_voxel(i32(ix), i32(iy), i32(iz), from_a).xyz;
+    let mid = pos - 0.5 * dt * v0;
+    let v_mid = sample_smoke_trilinear(mid, from_a).xyz;
+    let adv = sample_smoke_trilinear(pos - dt * v_mid, from_a);
+
+    var vel = adv.xyz * pow(0.974, decay_exp);
+    var dens = adv.w * pow(select(0.91, 0.985, sim_intensity > 0.02), decay_exp);
+
+    // Acoustic pressure gradient force & gentle 3D buoyant curl
+    let xm = select(ix - 1u, 0u, ix == 0u);
+    let xp = select(ix + 1u, NX - 1u, ix == NX - 1u);
+    let ym = select(iy - 1u, 0u, iy == 0u);
+    let yp = select(iy + 1u, NY - 1u, iy == NY - 1u);
+    let zm = select(iz - 1u, 0u, iz == 0u);
+    let zp = select(iz + 1u, NZ - 1u, iz == NZ - 1u);
+
+    let grad_p = vec3<f32>(
+        wave_a[voxel_idx(xp, iy, iz)].x - wave_a[voxel_idx(xm, iy, iz)].x,
+        wave_a[voxel_idx(ix, yp, iz)].x - wave_a[voxel_idx(ix, ym, iz)].x,
+        wave_a[voxel_idx(ix, iy, zp)].x - wave_a[voxel_idx(ix, iy, zm)].x
+    );
+    let wpos = voxel_world_pos(ix, iy, iz);
+    let curl_3d = vec3<f32>(
+        sin(wpos.y * 1.4 + wpos.z * 0.9 + time_s * 1.3),
+        0.45 + 0.55 * cos(wpos.x * 1.1 + wpos.z * 1.1 - time_s * 0.9),
+        cos(wpos.x * 1.3 - wpos.y * 1.0 + time_s * 1.1)
+    ) * (2.6 * dens);
+    vel += (-grad_p * 2.2 + curl_3d) * dt;
+
+    // 12 speaker baffle smoke-machine nozzle bursts
+    let bass_e = clamp((audio.spectrum[0].y + audio.spectrum[0].z + audio.spectrum[0].w + audio.spectrum[1].x) / 260.0, 0.0, 1.0);
+    let lowmid_e = clamp((audio.spectrum[2].x + audio.spectrum[3].x + audio.spectrum[4].x) / 195.0, 0.0, 1.0);
+    let mid_e = clamp((audio.spectrum[6].x + audio.spectrum[10].x + audio.spectrum[14].x) / 180.0, 0.0, 1.0);
+    let high_e = clamp((audio.spectrum[20].x + audio.spectrum[34].x + audio.spectrum[50].x) / 165.0, 0.0, 1.0);
+
+    var max_nozzle_e = 0.0;
+    if (sim_intensity > 0.02) {
+        for (var ch = 0u; ch < 12u; ch = ch + 1u) {
+            let amp = get_speaker_level(ch, bass_e, lowmid_e, mid_e, high_e);
+            if (amp > 0.14) {
+                let d = wpos - (SPEAKER_NOZZLE[ch] + SPEAKER_DIR[ch] * 0.45);
+                let d2 = dot(d, d);
+                if (d2 < 2.25) {
+                    let kern = exp(-d2 * 2.2);
+                    let jet_e = smoothstep(0.14, 0.85, amp) * sim_intensity;
+                    let jet_speed = select(14.0, 20.0, ch == 3u) * jet_e;
+                    vel += SPEAKER_DIR[ch] * jet_speed * kern * dt * 10.5;
+                    dens = min(dens + jet_e * kern * 0.30 * decay_exp, 1.95);
+                    max_nozzle_e = max(max_nozzle_e, jet_e * kern);
+                }
+            }
+        }
+    }
+
+    if (ix == 0u || ix == NX - 1u) { vel.x *= 0.2; }
+    if (iy == 0u || iy == NY - 1u) { vel.y *= 0.2; }
+    if (iz == 0u || iz == NZ - 1u) { vel.z *= 0.2; }
+
+    let out_state = safe_vec4(vec4<f32>(vel, clamp(dens, 0.0, 1.8)), 40.0);
+    if (from_a) {
+        smoke_b[idx] = out_state;
+    } else {
+        smoke_a[idx] = out_state;
+    }
+
+    let swirl_mag = clamp(length(out_state.xyz) / 16.0, 0.0, 1.0);
+    let band_tint = clamp(wave_a[idx].w, 0.0, 1.0);
+    packed_smoke[idx] = pack_rgba8_unorm(vec4<f32>(
+        clamp(out_state.w * 0.72, 0.0, 1.0),
+        swirl_mag,
+        band_tint,
+        clamp(max_nozzle_e, 0.0, 1.0)
+    ));
+}
+
+@compute @workgroup_size(8, 4, 4)
+fn cs_step_smoke_ab(@builtin(global_invocation_id) gid: vec3<u32>) {
+    step_smoke_voxel(gid, true);
+}
+
+@compute @workgroup_size(8, 4, 4)
+fn cs_step_smoke_ba(@builtin(global_invocation_id) gid: vec3<u32>) {
+    step_smoke_voxel(gid, false);
 }

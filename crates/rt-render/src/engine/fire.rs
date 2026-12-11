@@ -194,6 +194,21 @@ impl VulkanEngine {
                 }
             }
 
+            // Local spectral prominence emphasis (borrowed from ID 33): boost columns that stand out
+            // above their 16-pixel neighborhood average for crisper, punchier DOOM flame tongues.
+            let raw_cols = col_energies;
+            for (x, energy) in col_energies.iter_mut().enumerate().take(W) {
+                let lo = x.saturating_sub(8);
+                let hi = (x + 8).min(W - 1);
+                let mut sum = 0.0f32;
+                for &v in &raw_cols[lo..=hi] {
+                    sum += v;
+                }
+                let avg = sum / (hi - lo + 1) as f32;
+                let prominence = (raw_cols[x] - avg * 0.65).max(0.0);
+                *energy = (raw_cols[x] * 0.85 + prominence * 0.45).clamp(0.0, 1.5);
+            }
+
             let bottom_offset = (H - 1) * W;
             let hearth_offset = (H - 2) * W;
 
