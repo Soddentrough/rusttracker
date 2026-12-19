@@ -7712,7 +7712,9 @@ fn test_fluid_enhancements_ab_capture() {
             readback_buf.unmap();
 
             let non_black = rgba
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .filter(|px| px[0] > 4 || px[1] > 4 || px[2] > 4)
                 .count();
             assert!(
