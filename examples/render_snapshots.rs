@@ -9,6 +9,15 @@ fn resolve_shader_includes(source: &str) -> String {
         .replace("// INCLUDE: glyph_font", SHADER_GLYPH_FONT)
 }
 
+/// (CanyonMode discriminant, filename suffix) pairs for the Prismatic Spectrum Canyon
+/// variant snapshot sweep — mirrors crates/rt-core CanyonMode::ALL ordering.
+const CANYON_VARIANTS: [(u32, &str); 4] = [
+    (0, "prismatic"),
+    (1, "amber_phosphor"),
+    (2, "ion_ice"),
+    (3, "stereo_split"),
+];
+
 fn print_usage(program: &str) {
     eprintln!(
         "Usage: {program} [all|fire|ferrofluid|glass_water|flip_lyrics|strings|3d_osc|canyon|storm]"
@@ -33,7 +42,9 @@ fn main() {
             test_render_glass_water_snapshot();
             test_render_flip_lyrics_animation();
             test_render_3d_freq_oscilloscope_snapshot();
-            test_vis_spectrum_canyon_snapshot();
+            for (variant, name) in CANYON_VARIANTS {
+                test_vis_spectrum_canyon_snapshot(variant, name);
+            }
             test_vis_midnight_storm_snapshot();
         }
         "fire" => test_render_retro_fire_snapshot(),
@@ -47,7 +58,11 @@ fn main() {
             );
             test_render_3d_freq_oscilloscope_snapshot();
         }
-        "canyon" => test_vis_spectrum_canyon_snapshot(),
+        "canyon" => {
+            for (variant, name) in CANYON_VARIANTS {
+                test_vis_spectrum_canyon_snapshot(variant, name);
+            }
+        }
         "storm" => test_vis_midnight_storm_snapshot(),
         "-h" | "--help" => {
             print_usage(&program);
@@ -246,6 +261,10 @@ async fn run_flip_snapshot() {
         waveform_history_ring_base: 0,
         _pad2: 0.0,
         _pad3: 0.0,
+        vis_variant: 0,
+        vis_param0: 0.0,
+        vis_param1: 0.0,
+        _pad6: 0,
     };
 
     let uniform_buffer = device.create_buffer(&BufferDescriptor {
@@ -601,6 +620,10 @@ async fn run_glass_water_snapshot() {
         waveform_history_ring_base: 0,
         _pad2: 0.0,
         _pad3: 0.0,
+        vis_variant: 0,
+        vis_param0: 0.0,
+        vis_param1: 0.0,
+        _pad6: 0,
     };
     uniforms.spectrum[0] = 1.4;
     uniforms.spectrum[1] = 1.2;
@@ -1060,6 +1083,10 @@ async fn run_flip_lyrics_animation() {
         waveform_history_ring_base: 0,
         _pad2: 0.0,
         _pad3: 0.0,
+        vis_variant: 0,
+        vis_param0: 0.0,
+        vis_param1: 0.0,
+        _pad6: 0,
     };
 
     let uniform_buffer = device.create_buffer(&BufferDescriptor {
@@ -2046,6 +2073,10 @@ async fn run_3d_freq_oscilloscope_snapshot() {
         waveform_history_ring_base: 0,
         _pad2: 0.0,
         _pad3: 0.0,
+        vis_variant: 0,
+        vis_param0: 0.0,
+        vis_param1: 0.0,
+        _pad6: 0,
     };
 
     let uniform_buffer = device.create_buffer(&BufferDescriptor {
@@ -2527,7 +2558,7 @@ async fn run_3d_freq_oscilloscope_snapshot() {
     println!("Saved 3D Freq Oscilloscope snapshot to {:?}", out_path);
 }
 
-fn test_vis_spectrum_canyon_snapshot() {
+fn test_vis_spectrum_canyon_snapshot(variant: u32, variant_name: &str) {
     let instance = Instance::new(InstanceDescriptor {
         backends: Backends::PRIMARY,
         flags: InstanceFlags::default(),
@@ -2627,6 +2658,10 @@ fn test_vis_spectrum_canyon_snapshot() {
         waveform_history_ring_base: 0,
         _pad2: 0.0,
         _pad3: 0.0,
+        vis_variant: 0,
+        vis_param0: 0.0,
+        vis_param1: 0.0,
+        _pad6: 0,
     };
 
     for i in 0..1024 {
@@ -2639,6 +2674,14 @@ fn test_vis_spectrum_canyon_snapshot() {
         uniforms.spectrum[i] = val;
         uniforms.fire_heat[i] = (val * 1.12).min(100.0);
     }
+
+    uniforms.vis_variant = variant;
+    // Asymmetric true source-ordered L/R VUs (vis_param0=0.9, vis_param1=0.3) so Stereo
+    // Split shows a visible left/right balance tilt; other variants ignore them.
+    uniforms.vis_param0 = 0.9;
+    uniforms.vis_param1 = 0.3;
+    uniforms.spatial_channels[0] = 0.9;
+    uniforms.spatial_channels[1] = 0.3;
 
     let uniform_buffer = device.create_buffer(&BufferDescriptor {
         label: Some("Audio Uniform Buffer"),
@@ -3079,9 +3122,16 @@ fn test_vis_spectrum_canyon_snapshot() {
         non_black_pixels
     );
 
-    let out_path = std::path::PathBuf::from("target/vis_spectrum_canyon.png");
+    let out_path = if variant == 0 {
+        std::path::PathBuf::from("target/vis_spectrum_canyon.png")
+    } else {
+        std::path::PathBuf::from(format!("target/vis_spectrum_canyon_{variant_name}.png"))
+    };
     img.save(&out_path).unwrap();
-    println!("Saved Prismatic Spectrum Canyon snapshot to {:?}", out_path);
+    println!(
+        "Saved Prismatic Spectrum Canyon variant '{variant_name}' snapshot to {:?}",
+        out_path
+    );
 
     // Verify that the central red region (around x = 600..680) has a wide range of movement across time
     uniforms.smooth_time = 31.75;
@@ -3160,9 +3210,12 @@ fn test_vis_spectrum_canyon_snapshot() {
         let row_start = (y * bytes_per_row) as usize;
         for x in 590..690 {
             let px_start = row_start + (x * bytes_per_pixel) as usize;
-            let r2 = data2[px_start];
-            let r1 = img.get_pixel(x, y)[0];
-            if r1.abs_diff(r2) > 40 {
+            let p1 = img.get_pixel(x, y);
+            let max_diff = p1[0]
+                .abs_diff(data2[px_start])
+                .max(p1[1].abs_diff(data2[px_start + 1]))
+                .max(p1[2].abs_diff(data2[px_start + 2]));
+            if max_diff > 40 {
                 center_diff_pixels += 1;
             }
         }
@@ -3261,6 +3314,10 @@ fn test_vis_midnight_storm_snapshot() {
         waveform_history_ring_base: 0,
         _pad2: 0.0,
         _pad3: 0.0,
+        vis_variant: 0,
+        vis_param0: 0.0,
+        vis_param1: 0.0,
+        _pad6: 0,
     };
 
     for (i, dst) in uniforms.spectrum.iter_mut().enumerate() {

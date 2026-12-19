@@ -618,7 +618,7 @@ pub const VISUALIZERS: &[VisualizerDef] = &[
         id: 29,
         name: "Prismatic Spectrum Canyon",
         filename: "vis_spectrum_canyon.wgsl",
-        description: "3D mirrored perspective rainbow spectrum canyon with segmented LED bars",
+        description: "3D mirrored perspective rainbow spectrum canyon with segmented LED bars ('c' / Shift+'c' cycles palettes & stereo split)",
         pipeline_type: PipelineType::Mesh3D {
             geometry: Geometry::UnitBox,
             instances: 8193,
@@ -713,6 +713,65 @@ impl FlipDiscMode {
             Self::SonarSweep => "Sonar Sweep",
             Self::MechanicalGravity => "Mechanical Gravity",
             Self::KineticRain => "Kinetic Rain",
+        }
+    }
+}
+
+/// Palette / mapping variants for Prismatic Spectrum Canyon (Visualizer 29), cycled with `c`.
+#[repr(u32)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CanyonMode {
+    /// Classic bilateral rainbow canyon (default).
+    #[default]
+    Prismatic = 0,
+    /// Monochrome amber CRT-phosphor family with softened LED grooves and scanlines.
+    AmberPhosphor = 1,
+    /// Monochrome electric-cyan "ion" palette.
+    IonIce = 2,
+    /// Prismatic palette + left/right wings scaled by true source L/R channel balance.
+    StereoSplit = 3,
+}
+
+impl CanyonMode {
+    pub const ALL: [Self; 4] = [
+        Self::Prismatic,
+        Self::AmberPhosphor,
+        Self::IonIce,
+        Self::StereoSplit,
+    ];
+
+    #[inline]
+    pub const fn next(self) -> Self {
+        match self {
+            Self::Prismatic => Self::AmberPhosphor,
+            Self::AmberPhosphor => Self::IonIce,
+            Self::IonIce => Self::StereoSplit,
+            Self::StereoSplit => Self::Prismatic,
+        }
+    }
+
+    #[inline]
+    pub const fn prev(self) -> Self {
+        match self {
+            Self::Prismatic => Self::StereoSplit,
+            Self::AmberPhosphor => Self::Prismatic,
+            Self::IonIce => Self::AmberPhosphor,
+            Self::StereoSplit => Self::IonIce,
+        }
+    }
+
+    #[inline]
+    pub const fn as_u32(self) -> u32 {
+        self as u32
+    }
+
+    #[inline]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Prismatic => "Prismatic",
+            Self::AmberPhosphor => "Amber Phosphor",
+            Self::IonIce => "Ion Ice",
+            Self::StereoSplit => "Stereo Split",
         }
     }
 }
@@ -1328,6 +1387,7 @@ pub struct AppState {
     pub room_volume_smoke: bool,
     pub ferrofluid_pool_mode: bool,
     pub flip_disc_mode: FlipDiscMode,
+    pub canyon_mode: CanyonMode,
     pub racer_camera: SynthwaveRacerCamera,
     pub selected_audio_device: Option<String>,
     pub available_audio_devices: Vec<String>,
@@ -1551,6 +1611,7 @@ impl AppState {
             room_volume_smoke: true,
             ferrofluid_pool_mode: false,
             flip_disc_mode: FlipDiscMode::Ripples,
+            canyon_mode: CanyonMode::Prismatic,
             racer_camera: SynthwaveRacerCamera::Chase,
             selected_audio_device: default_audio_device,
             available_audio_devices,
@@ -1720,6 +1781,7 @@ impl AppState {
             room_volume_smoke,
             ferrofluid_pool_mode,
             flip_disc_mode,
+            canyon_mode,
             racer_camera,
             selected_audio_device,
             available_audio_devices,
@@ -1871,6 +1933,7 @@ impl AppState {
         dst.room_volume_smoke = *room_volume_smoke;
         dst.ferrofluid_pool_mode = *ferrofluid_pool_mode;
         dst.flip_disc_mode = *flip_disc_mode;
+        dst.canyon_mode = *canyon_mode;
         dst.racer_camera = *racer_camera;
         clone_option_from(&mut dst.selected_audio_device, selected_audio_device);
         dst.available_audio_devices
@@ -2048,6 +2111,7 @@ impl AppState {
             room_volume_smoke: self.room_volume_smoke,
             ferrofluid_pool_mode: self.ferrofluid_pool_mode,
             flip_disc_mode: self.flip_disc_mode,
+            canyon_mode: self.canyon_mode,
             racer_camera: self.racer_camera,
             selected_audio_device: self.selected_audio_device.clone(),
             available_audio_devices: self.available_audio_devices.clone(),
@@ -2133,6 +2197,16 @@ impl AppState {
                     self.flip_disc_mode.prev()
                 };
                 self.osd_text = Some(format!("Flip-Disc: {}", self.flip_disc_mode.label()));
+                self.osd_timer = 2.0;
+                true
+            }
+            29 => {
+                self.canyon_mode = if forward {
+                    self.canyon_mode.next()
+                } else {
+                    self.canyon_mode.prev()
+                };
+                self.osd_text = Some(format!("Canyon: {}", self.canyon_mode.label()));
                 self.osd_timer = 2.0;
                 true
             }

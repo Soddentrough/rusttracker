@@ -865,6 +865,10 @@ async fn run_perf_test() {
         waveform_history_ring_base: 0,
         _pad2: 0.0,
         _pad3: 0.0,
+        vis_variant: 0,
+        vis_param0: 0.0,
+        vis_param1: 0.0,
+        _pad6: 0,
     };
 
     let camera_uniforms = crate::engine::CameraUniforms {
@@ -7530,100 +7534,100 @@ fn test_fluid_enhancements_ab_capture() {
         };
 
         // Helper to generate deterministic musical audio state for frame `f`
-        let make_audio_frame = |frame: u32| -> (
-            Vec<f32>,
-            Vec<f32>,
-            Vec<Vec<f32>>,
-            engine::AudioUniforms,
-        ) {
-            let t = (frame as f32 + 0.5) * dt;
-            // 120 BPM kick (2 Hz), snare (1 Hz offset), lead arpeggio, hi-hat shimmer
-            let beat_phase = (t * 2.0).fract();
-            let kick = (-beat_phase * 5.5).exp();
-            let snare_phase = (t * 1.0 + 0.5).fract();
-            let snare = (-snare_phase * 7.0).exp();
-            let hat_phase = (t * 4.0).fract();
-            let hat = (-hat_phase * 9.0).exp();
-            let lead_pos = 0.35 + 0.30 * (t * 2.3).sin();
+        let make_audio_frame =
+            |frame: u32| -> (Vec<f32>, Vec<f32>, Vec<Vec<f32>>, engine::AudioUniforms) {
+                let t = (frame as f32 + 0.5) * dt;
+                // 120 BPM kick (2 Hz), snare (1 Hz offset), lead arpeggio, hi-hat shimmer
+                let beat_phase = (t * 2.0).fract();
+                let kick = (-beat_phase * 5.5).exp();
+                let snare_phase = (t * 1.0 + 0.5).fract();
+                let snare = (-snare_phase * 7.0).exp();
+                let hat_phase = (t * 4.0).fract();
+                let hat = (-hat_phase * 9.0).exp();
+                let lead_pos = 0.35 + 0.30 * (t * 2.3).sin();
 
-            let mut spec = vec![0.0_f32; 1024];
-            for (b, val) in spec.iter_mut().enumerate() {
-                let bf = b as f32 / 1024.0;
-                let sub = kick * 92.0 * (-(bf * 45.0).powi(2)).exp();
-                let body = snare * 68.0 * (-((bf - 0.10) * 16.0).powi(2)).exp();
-                let lead = (0.45 + 0.55 * (t * 3.7).sin().abs())
-                    * 72.0
-                    * (-((bf - lead_pos * 0.45) * 18.0).powi(2)).exp();
-                let air = (hat * 56.0 + 14.0) * (-((bf - 0.68) * 6.0).powi(2)).exp();
-                *val = (sub + body + lead + air + 4.0).clamp(0.0, 100.0);
-            }
-
-            let mut ch_vus = vec![0.0_f32; 12];
-            for (c, vu) in ch_vus.iter_mut().enumerate() {
-                let cf = c as f32;
-                let base = if c == 3 {
-                    kick * 0.95
-                } else if c < 2 {
-                    0.35 + kick * 0.55 + 0.15 * (t * 3.1 + cf).sin()
-                } else if c < 8 {
-                    0.28 + snare * 0.52 + 0.22 * (t * 4.2 + cf * 0.9).cos().abs()
-                } else {
-                    0.25 + hat * 0.62 + 0.18 * (t * 5.3 + cf * 1.3).sin().abs()
-                };
-                *vu = base.clamp(0.05, 1.0);
-            }
-
-            let mut raw_audio = vec![vec![0.0_f32; 128]; 12];
-            for (c, buf) in raw_audio.iter_mut().enumerate() {
-                let ph = (c as f32) * 0.52;
-                for (s, smp) in buf.iter_mut().enumerate() {
-                    let sf = s as f32 / 128.0;
-                    *smp = ch_vus[c] * 0.55 * (t * 28.0 + sf * 12.56 + ph).sin();
+                let mut spec = vec![0.0_f32; 1024];
+                for (b, val) in spec.iter_mut().enumerate() {
+                    let bf = b as f32 / 1024.0;
+                    let sub = kick * 92.0 * (-(bf * 45.0).powi(2)).exp();
+                    let body = snare * 68.0 * (-((bf - 0.10) * 16.0).powi(2)).exp();
+                    let lead = (0.45 + 0.55 * (t * 3.7).sin().abs())
+                        * 72.0
+                        * (-((bf - lead_pos * 0.45) * 18.0).powi(2)).exp();
+                    let air = (hat * 56.0 + 14.0) * (-((bf - 0.68) * 6.0).powi(2)).exp();
+                    *val = (sub + body + lead + air + 4.0).clamp(0.0, 100.0);
                 }
-            }
 
-            let mut uniforms = engine::AudioUniforms {
-                spectrum: [0.0; 1024],
-                fire_heat: [0.0; 1024],
-                channels: [0.0; 32],
-                channel_peaks: [0.0; 32],
-                spatial_channels: [0.0; 16],
-                display_order: [10, 8, 4, 0, 2, 3, 1, 5, 9, 11, 6, 7, 12, 13, 14, 15],
-                channel_phases: [0.0; 32],
-                vu_segment_glows: [0; 256],
-                num_channels: 12,
-                mode: 0,
-                time: t,
-                duration: 120.0,
-                smooth_time: t,
-                heatmap_row: frame,
-                fft_channels: 12,
-                num_spatial_channels: 12,
-                ui_meters_rect: [0.0; 4],
-                ui_heatmap_rect: [0.0; 4],
-                ui_fire_rect: [0.0; 4],
-                waveform_resolution: 512,
-                waveform_history_size: 64,
-                frame_count: frame,
-                step_fraction: 0.0,
-                steps_to_fill: 1,
-                aspect_ratio: aspect,
-                frame_dt: dt,
-                history_cam_z: 0.0,
-                fire_intensity: 1.0,
-                waveform_history_ring_base: 0,
-                _pad2: 0.0,
-                _pad3: 0.0,
+                let mut ch_vus = vec![0.0_f32; 12];
+                for (c, vu) in ch_vus.iter_mut().enumerate() {
+                    let cf = c as f32;
+                    let base = if c == 3 {
+                        kick * 0.95
+                    } else if c < 2 {
+                        0.35 + kick * 0.55 + 0.15 * (t * 3.1 + cf).sin()
+                    } else if c < 8 {
+                        0.28 + snare * 0.52 + 0.22 * (t * 4.2 + cf * 0.9).cos().abs()
+                    } else {
+                        0.25 + hat * 0.62 + 0.18 * (t * 5.3 + cf * 1.3).sin().abs()
+                    };
+                    *vu = base.clamp(0.05, 1.0);
+                }
+
+                let mut raw_audio = vec![vec![0.0_f32; 128]; 12];
+                for (c, buf) in raw_audio.iter_mut().enumerate() {
+                    let ph = (c as f32) * 0.52;
+                    for (s, smp) in buf.iter_mut().enumerate() {
+                        let sf = s as f32 / 128.0;
+                        *smp = ch_vus[c] * 0.55 * (t * 28.0 + sf * 12.56 + ph).sin();
+                    }
+                }
+
+                let mut uniforms = engine::AudioUniforms {
+                    spectrum: [0.0; 1024],
+                    fire_heat: [0.0; 1024],
+                    channels: [0.0; 32],
+                    channel_peaks: [0.0; 32],
+                    spatial_channels: [0.0; 16],
+                    display_order: [10, 8, 4, 0, 2, 3, 1, 5, 9, 11, 6, 7, 12, 13, 14, 15],
+                    channel_phases: [0.0; 32],
+                    vu_segment_glows: [0; 256],
+                    num_channels: 12,
+                    mode: 0,
+                    time: t,
+                    duration: 120.0,
+                    smooth_time: t,
+                    heatmap_row: frame,
+                    fft_channels: 12,
+                    num_spatial_channels: 12,
+                    ui_meters_rect: [0.0; 4],
+                    ui_heatmap_rect: [0.0; 4],
+                    ui_fire_rect: [0.0; 4],
+                    waveform_resolution: 512,
+                    waveform_history_size: 64,
+                    frame_count: frame,
+                    step_fraction: 0.0,
+                    steps_to_fill: 1,
+                    aspect_ratio: aspect,
+                    frame_dt: dt,
+                    history_cam_z: 0.0,
+                    fire_intensity: 1.0,
+                    waveform_history_ring_base: 0,
+                    _pad2: 0.0,
+                    _pad3: 0.0,
+                    vis_variant: 0,
+                    vis_param0: 0.0,
+                    vis_param1: 0.0,
+                    _pad6: 0,
+                };
+                uniforms.spectrum.copy_from_slice(&spec);
+                uniforms.fire_heat.copy_from_slice(&spec);
+                for i in 0..12 {
+                    uniforms.channels[i] = ch_vus[i];
+                    uniforms.channel_peaks[i] = (ch_vus[i] * 1.08).min(1.0);
+                    uniforms.spatial_channels[i] = ch_vus[i];
+                }
+                (spec, ch_vus, raw_audio, uniforms)
             };
-            uniforms.spectrum.copy_from_slice(&spec);
-            uniforms.fire_heat.copy_from_slice(&spec);
-            for i in 0..12 {
-                uniforms.channels[i] = ch_vus[i];
-                uniforms.channel_peaks[i] = (ch_vus[i] * 1.08).min(1.0);
-                uniforms.spatial_channels[i] = ch_vus[i];
-            }
-            (spec, ch_vus, raw_audio, uniforms)
-        };
 
         // Shared offscreen RGBA8 render target + readback
         let color_tex = device.create_texture(&TextureDescriptor {
@@ -7920,9 +7924,8 @@ fn test_fluid_enhancements_ab_capture() {
                 multiview_mask: None,
                 cache: None,
             });
-            let mut enc = device.create_command_encoder(&CommandEncoderDescriptor {
-                label: Some(label),
-            });
+            let mut enc =
+                device.create_command_encoder(&CommandEncoderDescriptor { label: Some(label) });
             {
                 let mut rp = enc.begin_render_pass(&RenderPassDescriptor {
                     label: Some(label),
@@ -8064,38 +8067,35 @@ fn test_fluid_enhancements_ab_capture() {
                 },
             ],
         });
-        let make_fluid_bg0 = |label: &str,
-                              v_in: &Buffer,
-                              v_out: &Buffer,
-                              p_in: &Buffer,
-                              p_out: &Buffer| {
-            device.create_bind_group(&BindGroupDescriptor {
-                label: Some(label),
-                layout: &fluid_bg0_layout,
-                entries: &[
-                    BindGroupEntry {
-                        binding: 0,
-                        resource: fluid_params_buf.as_entire_binding(),
-                    },
-                    BindGroupEntry {
-                        binding: 1,
-                        resource: v_in.as_entire_binding(),
-                    },
-                    BindGroupEntry {
-                        binding: 2,
-                        resource: v_out.as_entire_binding(),
-                    },
-                    BindGroupEntry {
-                        binding: 3,
-                        resource: p_in.as_entire_binding(),
-                    },
-                    BindGroupEntry {
-                        binding: 4,
-                        resource: p_out.as_entire_binding(),
-                    },
-                ],
-            })
-        };
+        let make_fluid_bg0 =
+            |label: &str, v_in: &Buffer, v_out: &Buffer, p_in: &Buffer, p_out: &Buffer| {
+                device.create_bind_group(&BindGroupDescriptor {
+                    label: Some(label),
+                    layout: &fluid_bg0_layout,
+                    entries: &[
+                        BindGroupEntry {
+                            binding: 0,
+                            resource: fluid_params_buf.as_entire_binding(),
+                        },
+                        BindGroupEntry {
+                            binding: 1,
+                            resource: v_in.as_entire_binding(),
+                        },
+                        BindGroupEntry {
+                            binding: 2,
+                            resource: v_out.as_entire_binding(),
+                        },
+                        BindGroupEntry {
+                            binding: 3,
+                            resource: p_in.as_entire_binding(),
+                        },
+                        BindGroupEntry {
+                            binding: 4,
+                            resource: p_out.as_entire_binding(),
+                        },
+                    ],
+                })
+            };
         let fluid_bg0_ab = make_fluid_bg0(
             "AB Fluid2D BG0 AB",
             &fluid_vel_a,
@@ -8315,8 +8315,7 @@ fn test_fluid_enhancements_ab_capture() {
             include_str!("../src/shaders/fluid_effects_compute.wgsl"),
         );
 
-        let clear_fluid_pool = |sim_state: &mut engine::FluidScoreSimState,
-                                dye_ping: &mut bool| {
+        let clear_fluid_pool = |sim_state: &mut engine::FluidScoreSimState, dye_ping: &mut bool| {
             *sim_state = engine::FluidScoreSimState::default();
             *dye_ping = true;
             let mut enc = device.create_command_encoder(&CommandEncoderDescriptor {
@@ -8362,7 +8361,11 @@ fn test_fluid_enhancements_ab_capture() {
                     timestamp_writes: None,
                 });
                 for _ in 0..substeps.clamp(1, 2) {
-                    let bg1_cur = if *dye_ping { &fluid_bg1_ab } else { &fluid_bg1_ba };
+                    let bg1_cur = if *dye_ping {
+                        &fluid_bg1_ab
+                    } else {
+                        &fluid_bg1_ba
+                    };
                     cp.set_pipeline(&pipes.adv_vel);
                     cp.set_bind_group(0, Some(&fluid_bg0_ab), &[]);
                     cp.set_bind_group(1, Some(bg1_cur), &[]);
@@ -8400,70 +8403,74 @@ fn test_fluid_enhancements_ab_capture() {
             queue.submit(Some(enc.finish()));
         };
 
-        let render_fullscreen_fluid = |label: &str, wgsl: &str, mode_id: u32, frame_idx: u32, dye_ping: bool| {
-            let (_, _, _, mut u) = make_audio_frame(frame_idx);
-            u.mode = mode_id;
-            queue.write_buffer(&uniform_buf, 0, bytemuck::cast_slice(&[u]));
-            let module = device.create_shader_module(ShaderModuleDescriptor {
-                label: Some(label),
-                source: ShaderSource::Wgsl(std::borrow::Cow::Owned(resolve(wgsl))),
-            });
-            let pipe = device.create_render_pipeline(&RenderPipelineDescriptor {
-                label: Some(label),
-                layout: Some(&fluid_fs_pl),
-                vertex: VertexState {
-                    module: &module,
-                    entry_point: Some("vs_main"),
-                    buffers: &[],
-                    compilation_options: PipelineCompilationOptions::default(),
-                },
-                fragment: Some(FragmentState {
-                    module: &module,
-                    entry_point: Some("fs_main"),
-                    targets: &[Some(ColorTargetState {
-                        format: TextureFormat::Rgba8Unorm,
-                        blend: Some(BlendState::REPLACE),
-                        write_mask: ColorWrites::ALL,
-                    })],
-                    compilation_options: PipelineCompilationOptions::default(),
-                }),
-                primitive: PrimitiveState::default(),
-                depth_stencil: None,
-                multisample: MultisampleState::default(),
-                multiview_mask: None,
-                cache: None,
-            });
-            let mut enc = device.create_command_encoder(&CommandEncoderDescriptor {
-                label: Some(label),
-            });
-            {
-                let mut rp = enc.begin_render_pass(&RenderPassDescriptor {
+        let render_fullscreen_fluid =
+            |label: &str, wgsl: &str, mode_id: u32, frame_idx: u32, dye_ping: bool| {
+                let (_, _, _, mut u) = make_audio_frame(frame_idx);
+                u.mode = mode_id;
+                queue.write_buffer(&uniform_buf, 0, bytemuck::cast_slice(&[u]));
+                let module = device.create_shader_module(ShaderModuleDescriptor {
                     label: Some(label),
-                    color_attachments: &[Some(RenderPassColorAttachment {
-                        view: &color_view,
-                        resolve_target: None,
-                        depth_slice: None,
-                        ops: Operations {
-                            load: LoadOp::Clear(Color::BLACK),
-                            store: StoreOp::Store,
-                        },
-                    })],
-                    depth_stencil_attachment: None,
-                    timestamp_writes: None,
-                    occlusion_query_set: None,
-                    multiview_mask: None,
+                    source: ShaderSource::Wgsl(std::borrow::Cow::Owned(resolve(wgsl))),
                 });
-                rp.set_pipeline(&pipe);
-                rp.set_bind_group(0, &base_bg, &[]);
-                rp.set_bind_group(
-                    1,
-                    if dye_ping { &fluid_ren_bg_a } else { &fluid_ren_bg_b },
-                    &[],
-                );
-                rp.draw(0..3, 0..1);
-            }
-            queue.submit(Some(enc.finish()));
-        };
+                let pipe = device.create_render_pipeline(&RenderPipelineDescriptor {
+                    label: Some(label),
+                    layout: Some(&fluid_fs_pl),
+                    vertex: VertexState {
+                        module: &module,
+                        entry_point: Some("vs_main"),
+                        buffers: &[],
+                        compilation_options: PipelineCompilationOptions::default(),
+                    },
+                    fragment: Some(FragmentState {
+                        module: &module,
+                        entry_point: Some("fs_main"),
+                        targets: &[Some(ColorTargetState {
+                            format: TextureFormat::Rgba8Unorm,
+                            blend: Some(BlendState::REPLACE),
+                            write_mask: ColorWrites::ALL,
+                        })],
+                        compilation_options: PipelineCompilationOptions::default(),
+                    }),
+                    primitive: PrimitiveState::default(),
+                    depth_stencil: None,
+                    multisample: MultisampleState::default(),
+                    multiview_mask: None,
+                    cache: None,
+                });
+                let mut enc =
+                    device.create_command_encoder(&CommandEncoderDescriptor { label: Some(label) });
+                {
+                    let mut rp = enc.begin_render_pass(&RenderPassDescriptor {
+                        label: Some(label),
+                        color_attachments: &[Some(RenderPassColorAttachment {
+                            view: &color_view,
+                            resolve_target: None,
+                            depth_slice: None,
+                            ops: Operations {
+                                load: LoadOp::Clear(Color::BLACK),
+                                store: StoreOp::Store,
+                            },
+                        })],
+                        depth_stencil_attachment: None,
+                        timestamp_writes: None,
+                        occlusion_query_set: None,
+                        multiview_mask: None,
+                    });
+                    rp.set_pipeline(&pipe);
+                    rp.set_bind_group(0, &base_bg, &[]);
+                    rp.set_bind_group(
+                        1,
+                        if dye_ping {
+                            &fluid_ren_bg_a
+                        } else {
+                            &fluid_ren_bg_b
+                        },
+                        &[],
+                    );
+                    rp.draw(0..3, 0..1);
+                }
+                queue.submit(Some(enc.finish()));
+            };
 
         let render_fluid_fx_capture = |label: &str,
                                        wgsl: &str,
@@ -8850,7 +8857,10 @@ fn test_fluid_enhancements_ab_capture() {
             let ren_bg2_active = if dye_ping { &ren_bg2_a } else { &ren_bg2_b };
 
             let t_final = ((total_frames - 1) as f32 + 0.5) * dt;
-            for (top_down, fname) in [(false, "02_biolum_persp.png"), (true, "03_biolum_topdown.png")] {
+            for (top_down, fname) in [
+                (false, "02_biolum_persp.png"),
+                (true, "03_biolum_topdown.png"),
+            ] {
                 let (eye, target, up) = engine::compute_biolum_camera(t_final as f64, top_down);
                 let cam_u = engine::CameraUniforms {
                     view_matrix: glam::Mat4::look_at_rh(eye, target, up).to_cols_array_2d(),
@@ -9339,7 +9349,8 @@ fn test_fluid_enhancements_ab_capture() {
                 } else {
                     ((f - slam_start_frame) as f32) * dt
                 };
-                let bass = (spec[1..5].iter().copied().fold(0.0_f32, f32::max) / 65.0).clamp(0.0, 1.5);
+                let bass =
+                    (spec[1..5].iter().copied().fold(0.0_f32, f32::max) / 65.0).clamp(0.0, 1.5);
                 let slam_y = if slam_t < 0.28 {
                     let tn = (slam_t / 0.28).clamp(0.0, 1.0);
                     3.5 * (1.0 - tn * tn)
@@ -9789,8 +9800,7 @@ fn test_fluid_enhancements_ab_capture() {
             }
 
             let t_final = ((total_frames - 1) as f32 + 0.5) * dt;
-            let (cam_eye, cam_target) =
-                engine::compute_neon_acoustic_studio_camera(t_final as f64);
+            let (cam_eye, cam_target) = engine::compute_neon_acoustic_studio_camera(t_final as f64);
             let cam_u = engine::CameraUniforms {
                 view_matrix: glam::Mat4::look_at_rh(cam_eye, cam_target, glam::Vec3::Y)
                     .to_cols_array_2d(),

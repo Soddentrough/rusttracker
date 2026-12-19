@@ -2904,18 +2904,14 @@ impl VulkanEngine {
         };
         let firesim_advect_vel_pipeline =
             make_firesim_cp("FireSim Advect Vel", "cs_advect_vel_forces");
-        let firesim_divergence_pipeline =
-            make_firesim_cp("FireSim Divergence", "cs_divergence");
+        let firesim_divergence_pipeline = make_firesim_cp("FireSim Divergence", "cs_divergence");
         let firesim_pressure_red_pipeline =
             make_firesim_cp("FireSim Pressure Red", "cs_pressure_red");
         let firesim_pressure_black_pipeline =
             make_firesim_cp("FireSim Pressure Black", "cs_pressure_black");
-        let firesim_project_pipeline =
-            make_firesim_cp("FireSim Project", "cs_project_and_curl");
-        let firesim_advect_dye_pipeline =
-            make_firesim_cp("FireSim Advect Dye", "cs_advect_dye");
-        let firesim_particles_pipeline =
-            make_firesim_cp("FireSim Particles", "cs_step_particles");
+        let firesim_project_pipeline = make_firesim_cp("FireSim Project", "cs_project_and_curl");
+        let firesim_advect_dye_pipeline = make_firesim_cp("FireSim Advect Dye", "cs_advect_dye");
+        let firesim_particles_pipeline = make_firesim_cp("FireSim Particles", "cs_step_particles");
 
         // Shared 2D fluid effects compute pipelines (IDs 7, 16, 20, 28)
         let fluid_fx_compute_source = resolve_shader_includes(include_str!(
@@ -2937,16 +2933,13 @@ impl VulkanEngine {
         };
         let fluid_fx_advect_vel_pipeline =
             make_fluid_fx_cp("FluidFX Advect Vel", "cs_advect_vel_forces");
-        let fluid_fx_divergence_pipeline =
-            make_fluid_fx_cp("FluidFX Divergence", "cs_divergence");
+        let fluid_fx_divergence_pipeline = make_fluid_fx_cp("FluidFX Divergence", "cs_divergence");
         let fluid_fx_pressure_red_pipeline =
             make_fluid_fx_cp("FluidFX Pressure Red", "cs_pressure_red");
         let fluid_fx_pressure_black_pipeline =
             make_fluid_fx_cp("FluidFX Pressure Black", "cs_pressure_black");
-        let fluid_fx_project_pipeline =
-            make_fluid_fx_cp("FluidFX Project", "cs_project_and_curl");
-        let fluid_fx_advect_dye_pipeline =
-            make_fluid_fx_cp("FluidFX Advect Dye", "cs_advect_dye");
+        let fluid_fx_project_pipeline = make_fluid_fx_cp("FluidFX Project", "cs_project_and_curl");
+        let fluid_fx_advect_dye_pipeline = make_fluid_fx_cp("FluidFX Advect Dye", "cs_advect_dye");
         let fluid_fx_particles_pipeline =
             make_fluid_fx_cp("FluidFX Particles", "cs_step_particles");
 
@@ -4083,6 +4076,21 @@ impl VulkanEngine {
         (*smooth_dt as f32).clamp(0.0005, 0.1)
     }
 
+    /// Extracts true source-ordered `[L, R]` VU levels, handling tracker layouts where
+    /// `channel_vus` is `[L_Peak, Track1..N, R_Peak]` and `spatial_channels` holds tracks.
+    fn extract_stereo_lr_pair(state: &AppState) -> [f32; 2] {
+        if state.tracker_channels.is_some() && state.channel_vus.len() >= 2 {
+            [
+                state.channel_vus[0],
+                state.channel_vus[state.channel_vus.len() - 1],
+            ]
+        } else {
+            let l = state.channel_vus.first().copied().unwrap_or(0.0);
+            let r = state.channel_vus.get(1).copied().unwrap_or(l);
+            [l, r]
+        }
+    }
+
     pub fn update(&mut self, state: &AppState, dt: f32) {
         self.frame_count = self.frame_count.wrapping_add(1);
 
@@ -4194,6 +4202,11 @@ impl VulkanEngine {
         let upmix_active = state
             .surround_upmix
             .is_active_for_hardware(state.hardware_channels);
+        let canyon_lr = if state.visualizer_mode == 29 {
+            Self::extract_stereo_lr_pair(state)
+        } else {
+            [0.0, 0.0]
+        };
         let mut uniforms = AudioUniforms {
             spectrum: [0.0; 1024],
             fire_heat: [0.0; 1024],
@@ -4236,6 +4249,14 @@ impl VulkanEngine {
             waveform_history_ring_base: self.waveform_ring_base,
             _pad2: if state.room_volume_smoke { 0.0 } else { 1.0 },
             _pad3: if state.ferrofluid_pool_mode { 1.0 } else { 0.0 },
+            vis_variant: if state.visualizer_mode == 29 {
+                state.canyon_mode.as_u32()
+            } else {
+                0
+            },
+            vis_param0: canyon_lr[0],
+            vis_param1: canyon_lr[1],
+            _pad6: 0,
         };
         self.last_steps_to_fill = steps;
 
@@ -4614,16 +4635,7 @@ impl VulkanEngine {
 
         let vis_def = &crate::state::VISUALIZERS[state.current_visualizer_idx];
         if vis_def.id == 32 {
-            let lr_pair = if state.tracker_channels.is_some() && state.channel_vus.len() >= 2 {
-                [
-                    state.channel_vus[0],
-                    state.channel_vus[state.channel_vus.len() - 1],
-                ]
-            } else {
-                let l = state.channel_vus.first().copied().unwrap_or(0.0);
-                let r = state.channel_vus.get(1).copied().unwrap_or(l);
-                [l, r]
-            };
+            let lr_pair = Self::extract_stereo_lr_pair(state);
             let (fd_params, substeps) = self.flip_disc_sim.step(
                 &state.spectrum_data,
                 &lr_pair,
@@ -4899,10 +4911,7 @@ impl VulkanEngine {
 
         // GPU spectrum is consumed only by resynth compute (requires_resynth, id 4) —
         // skip the 256KB upload otherwise, and only upload when new audio FFT data arrived
-        if vis_def.requires_resynth
-            && !state.gpu_spectrum_data.is_empty()
-            && history_dirty
-        {
+        if vis_def.requires_resynth && !state.gpu_spectrum_data.is_empty() && history_dirty {
             self.last_uploaded_push_count = state.waveform_history_push_count;
             self.last_uploaded_vis_width = vis_width;
             self.last_uploaded_vis_id = vis_def.id;
@@ -6392,10 +6401,8 @@ impl VulkanEngine {
                     render_pass.set_bind_group(0, &self.uniform_bind_group, &[]);
                     if crate::state::VISUALIZERS[mode_idx].id == 32 {
                         render_pass.set_bind_group(1, &self.flip_disc_render_bind_group, &[]);
-                    } else if matches!(
-                        crate::state::VISUALIZERS[mode_idx].id,
-                        6 | 7 | 16 | 28 | 33
-                    ) {
+                    } else if matches!(crate::state::VISUALIZERS[mode_idx].id, 6 | 7 | 16 | 28 | 33)
+                    {
                         let fluid_bg = if self.fluid_dye_ping {
                             &self.fluid_score_render_bg_a
                         } else {

@@ -1347,6 +1347,277 @@ pub(in crate::engine) fn render_url_dialog(
         });
 }
 
+/// Computes the vertical top coordinate for the splash screen Hero Action Card,
+/// keeping it below the synthwave horizon while avoiding overlap with the bottom
+/// shortcuts overlay.
+pub(super) fn compute_splash_card_top_y(
+    horizon_y: f32,
+    viewport_bottom: f32,
+    bottom_reserved_h: f32,
+    after_subtitle_y: f32,
+    est_card_h: f32,
+) -> f32 {
+    let max_card_top_y =
+        (viewport_bottom - bottom_reserved_h - est_card_h - 18.0).max(after_subtitle_y + 10.0);
+    (horizon_y + 8.0).min(max_card_top_y)
+}
+
+/// Renders the splash screen bottom Keyboard Shortcuts / Gamepad Controls / Touch Gestures
+/// legend and returns `(area_rect, bottom_reserved_h)` for Hero Action Card clearance.
+pub(super) fn render_splash_shortcuts_area(
+    ctx: &egui::Context,
+    state: &AppState,
+    rect: egui::Rect,
+    is_mobile: bool,
+    is_game_mode: bool,
+) -> (Option<egui::Rect>, f32) {
+    let show_kb = !is_game_mode && !is_mobile;
+    let show_gp = state.has_gamepad && !is_mobile;
+    let show_touch = is_mobile;
+    let is_wide_viewport = rect.width() >= 680.0;
+    let bottom_anchor_offset = if is_mobile { 10.0 } else { 24.0 };
+
+    if !(show_kb || show_gp || show_touch) {
+        return (None, 0.0);
+    }
+
+    let area_resp = egui::Area::new(egui::Id::unique("splash_shortcuts_area"))
+        .order(egui::Order::Foreground)
+        .interactable(false)
+        .anchor(
+            egui::Align2::CENTER_BOTTOM,
+            egui::vec2(0.0, -bottom_anchor_offset),
+        )
+        .show(ctx, |ui| {
+            egui::Frame::NONE
+                .fill(egui::Color32::from_rgba_unmultiplied(10, 10, 20, 220))
+                .stroke(egui::Stroke::new(
+                    1.0_f32,
+                    egui::Color32::from_rgba_unmultiplied(91, 50, 212, 140),
+                ))
+                .corner_radius(12.0)
+                .inner_margin(egui::Margin::symmetric(
+                    if is_mobile { 16 } else { 22 },
+                    if is_mobile { 10 } else { 14 },
+                ))
+                .show(ui, |ui| {
+                    if show_touch {
+                        let gestures: [(&str, &str); 6] = [
+                            ("Swipe L / R", "Switch Visualizers"),
+                            ("Swipe U / D", "Variants / Video / HUD"),
+                            ("Bottom Edge Drag", "Scrub Timeline"),
+                            ("Single / Double Tap", "Play/Pause • HUD"),
+                            ("2-Finger Tap", "Cycle Audio Track"),
+                            ("3-Finger Tap", "Toggle Engine Stats"),
+                        ];
+                        let pairs_per_row = if is_wide_viewport { 3 } else { 2 };
+                        ui.vertical_centered(|ui| {
+                            ui.label(
+                                egui::RichText::new("Touch Gestures Guide")
+                                    .color(egui::Color32::from_rgb(210, 220, 240))
+                                    .strong()
+                                    .size(13.0),
+                            );
+                            ui.add_space(6.0);
+                            egui::Grid::new("touch_shortcuts")
+                                .num_columns(pairs_per_row * 2)
+                                .spacing([if is_wide_viewport { 16.0 } else { 12.0 }, 5.0])
+                                .show(ui, |ui| {
+                                    for (idx, (gesture, desc)) in gestures.iter().enumerate() {
+                                        ui.label(
+                                            egui::RichText::new(*gesture)
+                                                .color(egui::Color32::from_rgb(0, 220, 255))
+                                                .strong()
+                                                .size(12.0),
+                                        );
+                                        ui.label(
+                                            egui::RichText::new(*desc)
+                                                .color(egui::Color32::LIGHT_GRAY)
+                                                .size(12.0),
+                                        );
+                                        if (idx + 1) % pairs_per_row == 0 {
+                                            ui.end_row();
+                                        }
+                                    }
+                                });
+                        });
+                    } else {
+                        // Use Align::TOP so egui does not stretch frame_size.y to default_area_size.y (400px).
+                        ui.with_layout(egui::Layout::left_to_right(egui::Align::TOP), |ui| {
+                            let pairs_per_row = if show_kb && show_gp {
+                                if rect.width() >= 1100.0 { 3 } else { 2 }
+                            } else {
+                                4
+                            };
+
+                            let mut kb_height = 130.0_f32;
+                            if show_kb {
+                                let kb_resp = ui.vertical(|ui| {
+                                    ui.label(
+                                        egui::RichText::new("Keyboard Shortcuts")
+                                            .color(egui::Color32::from_rgb(210, 220, 240))
+                                            .strong()
+                                            .size(15.0),
+                                    );
+                                    ui.add_space(6.0);
+
+                                    egui::Grid::new("kb_shortcuts")
+                                        .num_columns(pairs_per_row)
+                                        .spacing([28.0, 6.0])
+                                        .show(ui, |ui| {
+                                            let mut col = 0;
+                                            let mut kb_shortcut = |key: &str, desc: &str| {
+                                                ui.horizontal(|ui| {
+                                                    ui.spacing_mut().item_spacing.x = 6.0;
+                                                    ui.label(
+                                                        egui::RichText::new(key)
+                                                            .color(egui::Color32::from_rgb(
+                                                                0, 220, 255,
+                                                            ))
+                                                            .strong()
+                                                            .size(12.5),
+                                                    );
+                                                    ui.label(
+                                                        egui::RichText::new(desc)
+                                                            .color(egui::Color32::LIGHT_GRAY)
+                                                            .size(12.5),
+                                                    );
+                                                });
+                                                col += 1;
+                                                if col == pairs_per_row {
+                                                    ui.end_row();
+                                                    col = 0;
+                                                }
+                                            };
+                                            let ctrl_mod = if std::env::consts::OS == "macos" {
+                                                "⌘"
+                                            } else {
+                                                "ctrl+"
+                                            };
+                                            kb_shortcut("o", "Open File");
+                                            kb_shortcut("space", "Play / Pause");
+                                            kb_shortcut("v", "Toggle Video");
+                                            kb_shortcut("m", "Visualizer Modules");
+                                            kb_shortcut("left/right", "Seek (±5/30s)");
+                                            kb_shortcut(", / .", "Step Frame");
+                                            kb_shortcut("tab", "Toggle HUD");
+                                            kb_shortcut("up/down", "Cycle Vis");
+                                            kb_shortcut("c", "Vis Variant / Cam");
+                                            kb_shortcut("s", "Toggle Stats");
+                                            kb_shortcut(&format!("{}q / esc", ctrl_mod), "Quit");
+                                            kb_shortcut("f", "Fullscreen");
+                                            kb_shortcut("u / e", "Surround Upmix");
+                                            kb_shortcut("1-9", "Audio Track");
+                                            kb_shortcut("p / n", "Prev/Next");
+                                            kb_shortcut(&format!("{}L/R", ctrl_mod), "Seek ±60s");
+                                            kb_shortcut("[ / ]", "Scale Panels");
+                                            kb_shortcut("h", "Toggle Help");
+                                        });
+                                });
+                                kb_height = kb_resp.response.rect.height();
+                            }
+
+                            let mut sep_slot_rect = None;
+                            if show_kb && show_gp {
+                                ui.add_space(16.0);
+                                let (sep_rect, _) = ui.allocate_exact_size(
+                                    egui::vec2(1.0, 1.0),
+                                    egui::Sense::hover(),
+                                );
+                                sep_slot_rect = Some(sep_rect);
+                                ui.add_space(16.0);
+                            }
+
+                            let mut gp_height = 0.0_f32;
+                            if show_gp {
+                                let gp_resp = ui.vertical(|ui| {
+                                    ui.label(
+                                        egui::RichText::new("Gamepad Controls")
+                                            .color(egui::Color32::from_rgb(210, 220, 240))
+                                            .strong()
+                                            .size(15.0),
+                                    );
+                                    ui.add_space(6.0);
+                                    egui::Grid::new("gp_shortcuts_wide")
+                                        .num_columns(pairs_per_row)
+                                        .spacing([28.0, 6.0])
+                                        .show(ui, |ui| {
+                                            let mut col = 0;
+                                            let mut gp_shortcut = |gp: &str, desc: &str| {
+                                                ui.horizontal(|ui| {
+                                                    ui.spacing_mut().item_spacing.x = 6.0;
+                                                    ui.label(
+                                                        egui::RichText::new(gamepad_icon(
+                                                            state.gamepad_type,
+                                                            gp,
+                                                        ))
+                                                        .color(egui::Color32::LIGHT_BLUE)
+                                                        .strong()
+                                                        .size(13.0),
+                                                    );
+                                                    ui.label(
+                                                        egui::RichText::new(desc)
+                                                            .color(egui::Color32::LIGHT_GRAY)
+                                                            .size(12.5),
+                                                    );
+                                                });
+                                                col += 1;
+                                                if col == pairs_per_row {
+                                                    ui.end_row();
+                                                    col = 0;
+                                                }
+                                            };
+                                            gp_shortcut("Y", "Open File");
+                                            gp_shortcut("A", "Play / Pause");
+                                            gp_shortcut("X", "Toggle Video");
+                                            gp_shortcut("D-Pad L/R", "Seek Timeline");
+                                            gp_shortcut("L2 / R2", "Analog Scrub");
+                                            gp_shortcut("L3", "Toggle HUD");
+                                            gp_shortcut("D-Pad U/D", "Cycle Vis");
+                                            gp_shortcut("R-Stick L/R", "Vis Variant / Cam");
+                                            gp_shortcut("B", "Toggle Stats");
+                                            gp_shortcut("Select", "Quit");
+                                            gp_shortcut("Start", "Fullscreen");
+                                            gp_shortcut("R3", "Surround Upmix");
+                                            gp_shortcut("L1 / R1", "Prev/Next");
+                                            gp_shortcut("L/R Stick", "Scale Panels");
+                                        });
+                                });
+                                gp_height = gp_resp.response.rect.height();
+                            }
+
+                            if let Some(sep_rect) = sep_slot_rect {
+                                let sep_h = kb_height.max(gp_height).max(80.0);
+                                let inset = (sep_h * 0.06).min(8.0);
+                                let top = sep_rect.top() + inset;
+                                let bottom = sep_rect.top() + sep_h - inset;
+                                ui.painter().line_segment(
+                                    [
+                                        egui::pos2(sep_rect.center().x, top),
+                                        egui::pos2(sep_rect.center().x, bottom),
+                                    ],
+                                    (1.0, egui::Color32::from_gray(65)),
+                                );
+                            }
+                        });
+                    }
+                });
+        });
+
+    let area_rect = area_resp.response.rect;
+    let bottom_reserved_h = if area_rect.height().is_finite() && area_rect.height() > 0.0 {
+        area_rect.height() + bottom_anchor_offset
+    } else if show_touch {
+        if is_wide_viewport { 96.0 } else { 132.0 }
+    } else if show_kb && show_gp {
+        if rect.width() >= 1100.0 { 208.0 } else { 274.0 }
+    } else {
+        168.0
+    };
+
+    (Some(area_rect), bottom_reserved_h)
+}
+
 impl VulkanEngine {
     pub(in crate::engine) fn build_ui_overlay(
         &mut self,
@@ -1796,6 +2067,8 @@ impl VulkanEngine {
                                 shortcut(ui, "c", Some("R-Stick L/R"), "Toggle Camera Mode");
                             } else if state.visualizer_mode == 27 {
                                 shortcut(ui, "c", Some("R-Stick L/R"), "Toggle Ferrofluid View");
+                            } else if state.visualizer_mode == 29 {
+                                shortcut(ui, "c / C", Some("R-Stick L/R"), "Cycle Canyon Mode");
                             } else if state.visualizer_mode == 31 {
                                 shortcut(ui, "c", Some("R-Stick L/R"), "Toggle Smoke Volume");
                             } else if state.visualizer_mode == 32 {
@@ -2208,266 +2481,13 @@ impl VulkanEngine {
             let is_mobile = cfg!(target_os = "android");
             let is_game_mode = self.is_game_mode;
 
-            let show_kb = !is_game_mode && !is_mobile;
-            let show_gp = state.has_gamepad && !is_mobile;
-            let show_touch = is_mobile;
-            let is_wide_viewport = rect.width() >= 680.0;
+            let (_shortcuts_rect, bottom_reserved_h) =
+                render_splash_shortcuts_area(ctx.ctx(), state, rect, is_mobile, is_game_mode);
 
-            let bottom_reserved_h = if show_touch {
-                if is_wide_viewport { 96.0 } else { 132.0 }
-            } else if show_kb && show_gp {
-                168.0
-            } else if show_kb || show_gp {
-                144.0
-            } else {
-                0.0
-            };
-
-            if show_kb || show_gp || show_touch {
-                egui::Area::new(egui::Id::unique("splash_shortcuts_area"))
-                        .order(egui::Order::Foreground)
-                        .anchor(
-                            egui::Align2::CENTER_BOTTOM,
-                            egui::vec2(0.0, if is_mobile { -10.0 } else { -24.0 }),
-                        )
-                        .show(ctx, |ui| {
-                            egui::Frame::NONE
-                                .fill(egui::Color32::from_rgba_unmultiplied(10, 10, 20, 220))
-                                .stroke(egui::Stroke::new(
-                                    1.0_f32,
-                                    egui::Color32::from_rgba_unmultiplied(91, 50, 212, 140),
-                                ))
-                                .corner_radius(12.0)
-                                .inner_margin(egui::Margin::symmetric(
-                                    if is_mobile { 16 } else { 22 },
-                                    if is_mobile { 10 } else { 14 },
-                                ))
-                                .show(ui, |ui| {
-                                    if show_touch {
-                                        let gestures: [(&str, &str); 6] = [
-                                            ("Swipe L / R", "Switch Visualizers"),
-                                            ("Swipe U / D", "Variants / Video / HUD"),
-                                            ("Bottom Edge Drag", "Scrub Timeline"),
-                                            ("Single / Double Tap", "Play/Pause • HUD"),
-                                            ("2-Finger Tap", "Cycle Audio Track"),
-                                            ("3-Finger Tap", "Toggle Engine Stats"),
-                                        ];
-                                        let pairs_per_row = if is_wide_viewport { 3 } else { 2 };
-                                        ui.vertical_centered(|ui| {
-                                            ui.label(
-                                                egui::RichText::new("Touch Gestures Guide")
-                                                    .color(egui::Color32::from_rgb(210, 220, 240))
-                                                    .strong()
-                                                    .size(13.0),
-                                            );
-                                            ui.add_space(6.0);
-                                            egui::Grid::new("touch_shortcuts")
-                                                .num_columns(pairs_per_row * 2)
-                                                .spacing([if is_wide_viewport { 16.0 } else { 12.0 }, 5.0])
-                                                .show(ui, |ui| {
-                                                    for (idx, (gesture, desc)) in
-                                                        gestures.iter().enumerate()
-                                                    {
-                                                        ui.label(
-                                                            egui::RichText::new(*gesture)
-                                                                .color(egui::Color32::from_rgb(
-                                                                    0, 220, 255,
-                                                                ))
-                                                                .strong()
-                                                                .size(12.0),
-                                                        );
-                                                        ui.label(
-                                                            egui::RichText::new(*desc)
-                                                                .color(egui::Color32::LIGHT_GRAY)
-                                                                .size(12.0),
-                                                        );
-                                                        if (idx + 1) % pairs_per_row == 0 {
-                                                            ui.end_row();
-                                                        }
-                                                    }
-                                                });
-                                        });
-                                    } else {
-                                        ui.horizontal_centered(|ui| {
-                                            let pairs_per_row = if show_kb && show_gp {
-                                                if rect.width() >= 1100.0 { 3 } else { 2 }
-                                            } else {
-                                                4
-                                            };
-
-                                            if show_kb {
-                                                ui.vertical(|ui| {
-                                                    ui.label(
-                                                        egui::RichText::new(
-                                                            "🖮 Keyboard Shortcuts",
-                                                        )
-                                                        .color(egui::Color32::from_rgb(
-                                                            210, 220, 240,
-                                                        ))
-                                                        .strong()
-                                                        .size(15.0),
-                                                    );
-                                                    ui.add_space(6.0);
-
-                                                    egui::Grid::new("kb_shortcuts")
-                                                        .num_columns(pairs_per_row)
-                                                        .spacing([28.0, 6.0])
-                                                        .show(ui, |ui| {
-                                                            let mut col = 0;
-                                                            let mut kb_shortcut =
-                                                                |key: &str, desc: &str| {
-                                                                    ui.horizontal(|ui| {
-                                                                        ui.spacing_mut().item_spacing.x = 6.0;
-                                                                        ui.label(
-                                                                            egui::RichText::new(key)
-                                                                                .color(egui::Color32::from_rgb(0, 220, 255))
-                                                                                .strong()
-                                                                                .size(12.5),
-                                                                        );
-                                                                        ui.label(
-                                                                            egui::RichText::new(desc)
-                                                                                .color(egui::Color32::LIGHT_GRAY)
-                                                                                .size(12.5),
-                                                                        );
-                                                                    });
-                                                                    col += 1;
-                                                                    if col == pairs_per_row {
-                                                                        ui.end_row();
-                                                                        col = 0;
-                                                                    }
-                                                                };
-                                                            let ctrl_mod =
-                                                                if std::env::consts::OS == "macos" {
-                                                                    "⌘"
-                                                                } else {
-                                                                    "ctrl+"
-                                                                };
-                                                            kb_shortcut("o", "Open File");
-                                                            kb_shortcut("space", "Play / Pause");
-                                                            kb_shortcut("v", "Toggle Video");
-                                                            kb_shortcut("m", "Visualizer Modules");
-                                                            kb_shortcut(
-                                                                "left/right",
-                                                                "Seek (±5/30/60s)",
-                                                            );
-                                                            kb_shortcut(", / .", "Step Frame");
-                                                            kb_shortcut("tab", "Toggle HUD");
-                                                            kb_shortcut("up/down", "Cycle Vis");
-                                                            kb_shortcut("c", "Vis Variant / Cam");
-                                                            kb_shortcut("s", "Toggle Stats");
-                                                            kb_shortcut(
-                                                                &format!("{}q / esc", ctrl_mod),
-                                                                "Quit",
-                                                            );
-                                                            kb_shortcut("f", "Fullscreen");
-                                                            kb_shortcut("u / e", "Surround Upmix");
-                                                            kb_shortcut("1-9", "Audio Track");
-                                                            kb_shortcut("p / n", "Prev/Next");
-                                                            kb_shortcut(
-                                                                &format!("{}L/R", ctrl_mod),
-                                                                "Seek ±60s",
-                                                            );
-                                                            kb_shortcut("[ / ]", "Scale Panels");
-                                                            kb_shortcut("h", "Toggle Help");
-                                                        });
-                                                });
-                                            }
-
-                                            if show_kb && show_gp {
-                                                ui.add_space(16.0);
-                                                let (sep_rect, _) = ui.allocate_exact_size(
-                                                    egui::vec2(1.0, 130.0),
-                                                    egui::Sense::hover(),
-                                                );
-                                                ui.painter().line_segment(
-                                                    [
-                                                        sep_rect.center_top(),
-                                                        sep_rect.center_bottom(),
-                                                    ],
-                                                    (1.0, egui::Color32::from_gray(65)),
-                                                );
-                                                ui.add_space(16.0);
-                                            }
-
-                                            if show_gp {
-                                                ui.vertical(|ui| {
-                                                    ui.label(
-                                                        egui::RichText::new("🎮 Gamepad Controls")
-                                                            .color(egui::Color32::from_rgb(
-                                                                210, 220, 240,
-                                                            ))
-                                                            .strong()
-                                                            .size(15.0),
-                                                    );
-                                                    ui.add_space(6.0);
-                                                    egui::Grid::new("gp_shortcuts_wide")
-                                                        .num_columns(pairs_per_row)
-                                                        .spacing([28.0, 6.0])
-                                                        .show(ui, |ui| {
-                                                            let mut col = 0;
-                                                            let mut gp_shortcut =
-                                                                |gp: &str, desc: &str| {
-                                                                    ui.horizontal(|ui| {
-                                                                        ui.spacing_mut().item_spacing.x = 6.0;
-                                                                        ui.label(
-                                                                            egui::RichText::new(
-                                                                                gamepad_icon(
-                                                                                    state.gamepad_type,
-                                                                                    gp,
-                                                                                ),
-                                                                            )
-                                                                            .color(
-                                                                                egui::Color32::LIGHT_BLUE,
-                                                                            )
-                                                                            .strong()
-                                                                            .size(13.0),
-                                                                        );
-                                                                        ui.label(
-                                                                            egui::RichText::new(desc)
-                                                                                .color(
-                                                                                    egui::Color32::LIGHT_GRAY,
-                                                                                )
-                                                                                .size(12.5),
-                                                                        );
-                                                                    });
-                                                                    col += 1;
-                                                                    if col == pairs_per_row {
-                                                                        ui.end_row();
-                                                                        col = 0;
-                                                                    }
-                                                                };
-                                                            gp_shortcut("Y", "Open File");
-                                                            gp_shortcut("A", "Play / Pause");
-                                                            gp_shortcut("X", "Toggle Video");
-                                                            gp_shortcut(
-                                                                "D-Pad L/R",
-                                                                "Seek Timeline",
-                                                            );
-                                                            gp_shortcut("L2 / R2", "Analog Scrub");
-                                                            gp_shortcut("L3", "Toggle HUD");
-                                                            gp_shortcut("D-Pad U/D", "Cycle Vis");
-                                                            gp_shortcut(
-                                                                "R-Stick L/R",
-                                                                "Vis Variant / Cam",
-                                                            );
-                                                            gp_shortcut("B", "Toggle Stats");
-                                                            gp_shortcut("Select", "Quit");
-                                                            gp_shortcut("Start", "Fullscreen");
-                                                            gp_shortcut("R3", "Surround Upmix");
-                                                            gp_shortcut("L1 / R1", "Prev/Next");
-                                                            gp_shortcut("L/R Stick", "Scale Panels");
-                                                        });
-                                                });
-                                            }
-                                        });
-                                    }
-                                });
-                        });
-            }
-
+            let panel_margin = if is_mobile { 12.0 } else { 28.0 };
             let frame = egui::Frame::NONE
                 .fill(egui::Color32::TRANSPARENT)
-                .inner_margin(if is_mobile { 12.0 } else { 28.0 });
+                .inner_margin(panel_margin);
 
             egui::CentralPanel::default()
                     .frame(frame)
@@ -2527,11 +2547,22 @@ impl VulkanEngine {
                                 let after_subtitle_y = ui.cursor().min.y;
                                 let transfer_extra_h =
                                     if state.file_transfer.is_some() { 112.0 } else { 0.0 };
-                                let est_card_h = (if is_narrow { 255.0 } else { 222.0 }) + transfer_extra_h;
-                                let max_card_top_y = (rect.bottom() - bottom_reserved_h - est_card_h - 18.0)
-                                    .max(after_subtitle_y + 10.0);
-                                let target_card_top_y =
-                                    (self.splash_cache.horizon_y + 8.0).min(max_card_top_y);
+                                let has_passthrough = cfg!(any(target_os = "windows", target_os = "linux"));
+                                let base_card_h = if is_narrow {
+                                    if has_passthrough { 315.0 } else { 290.0 }
+                                } else if has_passthrough {
+                                    248.0
+                                } else {
+                                    224.0
+                                };
+                                let est_card_h = base_card_h + transfer_extra_h;
+                                let target_card_top_y = compute_splash_card_top_y(
+                                    self.splash_cache.horizon_y,
+                                    rect.bottom(),
+                                    bottom_reserved_h,
+                                    after_subtitle_y,
+                                    est_card_h,
+                                );
                                 let scenic_gap =
                                     (target_card_top_y - after_subtitle_y).max(10.0);
                                 ui.add_space(scenic_gap);
@@ -2892,6 +2923,10 @@ impl VulkanEngine {
                                             }
                                         });
                                     });
+                                let bottom_clearance = (bottom_reserved_h - panel_margin).max(0.0);
+                                if bottom_clearance > 0.0 {
+                                    ui.add_space(bottom_clearance);
+                                }
                             });
                         });
                     });

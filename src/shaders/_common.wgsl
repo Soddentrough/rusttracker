@@ -53,6 +53,14 @@ struct AudioUniforms {
     waveform_history_ring_base: u32,
     _pad2: f32,
     _pad3: f32,
+    // Per-visualizer variant selector (only Visualizer 29 / Prismatic Spectrum Canyon
+    // reads this: 0 Prismatic, 1 Amber Phosphor, 2 Ion Ice, 3 Stereo Split).
+    vis_variant: u32,
+    // Per-visualizer scalar parameters (Visualizer 29 reads vis_param0/vis_param1 as
+    // true source-ordered L/R VU levels so tracker tracks never masquerade as L/R).
+    vis_param0: f32,
+    vis_param1: f32,
+    _pad6: u32,
 };
 
 // Narkowicz ACES fitted tonemapping curve.

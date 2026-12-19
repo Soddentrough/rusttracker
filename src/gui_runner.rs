@@ -1848,7 +1848,7 @@ pub(crate) async fn run_gui(
                                         }
                                         WinitKeyCode::KeyC => {
                                             let mut state = app_state.lock().unwrap();
-                                            state.cycle_visualizer_variant(true);
+                                            state.cycle_visualizer_variant(!modifiers.shift_key());
                                         }
                                         WinitKeyCode::KeyS => {
                                             let mut state = app_state.lock().unwrap();

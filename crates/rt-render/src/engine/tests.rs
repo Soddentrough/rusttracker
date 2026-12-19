@@ -41,8 +41,8 @@ impl SplashCache {
 fn test_uniform_size_alignment() {
     let rust_size = std::mem::size_of::<AudioUniforms>();
     assert_eq!(
-        rust_size, 9856,
-        "Rust AudioUniforms size is not 9856 bytes (actual: {})",
+        rust_size, 9872,
+        "Rust AudioUniforms size is not 9872 bytes (actual: {})",
         rust_size
     );
 
@@ -98,8 +98,8 @@ fn test_uniform_size_alignment() {
     // Align struct size to maximum alignment (16)
     let wgsl_size = offset.div_ceil(16) * 16;
     assert_eq!(
-        wgsl_size, 9856,
-        "WGSL AudioUniforms size is not 9856 bytes (actual: {})",
+        wgsl_size, 9872,
+        "WGSL AudioUniforms size is not 9872 bytes (actual: {})",
         wgsl_size
     );
     assert_eq!(
@@ -4095,5 +4095,79 @@ fn test_fluid_score_registration_sim_and_shaders() {
         validator
             .validate(&module)
             .unwrap_or_else(|e| panic!("{name} validation error: {e:?}"));
+    }
+}
+
+#[test]
+fn test_splash_shortcuts_area_stays_compact_and_clears_hero_card() {
+    use super::ui_overlay::{compute_splash_card_top_y, render_splash_shortcuts_area};
+
+    for (width, height, has_gamepad) in [
+        (1280.0_f32, 720.0_f32, true),
+        (1280.0, 800.0, true),
+        (1024.0, 676.0, true),
+        (1920.0, 1080.0, true),
+        (1280.0, 720.0, false),
+    ] {
+        let ctx = egui::Context::default();
+        let mut state = AppState::new("RustTracker".to_string());
+        state.has_gamepad = has_gamepad;
+        let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(width, height));
+
+        let mut settled_rect = None;
+        let mut settled_reserved_h = 0.0_f32;
+        for _ in 0..4 {
+            let raw_input = egui::RawInput {
+                screen_rect: Some(rect),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(raw_input, |ui| {
+                let (area_rect, reserved_h) =
+                    render_splash_shortcuts_area(ui.ctx(), &state, rect, false, false);
+                settled_rect = area_rect;
+                settled_reserved_h = reserved_h;
+            });
+            out.textures_delta.clear();
+        }
+
+        let r = settled_rect.expect("splash shortcuts area must render on desktop");
+        assert!(
+            r.height() > 100.0,
+            "({width}x{height}, gamepad={has_gamepad}): unexpected tiny height {}",
+            r.height()
+        );
+        let max_expected_h = if width >= 1100.0 || !has_gamepad {
+            230.0
+        } else {
+            300.0
+        };
+        assert!(
+            r.height() < max_expected_h,
+            "({width}x{height}, gamepad={has_gamepad}): shortcuts area inflated to {}px (limit {max_expected_h}px)",
+            r.height()
+        );
+        assert!(
+            (r.bottom() - (height - 24.0)).abs() <= 2.0,
+            "({width}x{height}, gamepad={has_gamepad}): expected bottom near {}, got {}",
+            height - 24.0,
+            r.bottom()
+        );
+        assert!(
+            settled_reserved_h >= r.height() + 24.0 - 1.0,
+            "({width}x{height}, gamepad={has_gamepad}): reserved_h {} < area height + offset {}",
+            settled_reserved_h,
+            r.height() + 24.0
+        );
+
+        if height >= 720.0 {
+            let card_top_y =
+                compute_splash_card_top_y(height * 0.45, height, settled_reserved_h, 140.0, 248.0);
+            assert!(
+                card_top_y + 248.0 <= r.top() + 1.0,
+                "({width}x{height}, gamepad={has_gamepad}): hero card bottom ({}) overlaps shortcuts top ({})",
+                card_top_y + 248.0,
+                r.top()
+            );
+        }
     }
 }

@@ -82,6 +82,15 @@ pub struct AudioUniforms {
     pub waveform_history_ring_base: u32,
     pub _pad2: f32,
     pub _pad3: f32,
+    /// Per-visualizer variant selector (currently only Visualizer 29 / Prismatic Spectrum
+    /// Canyon reads this: 0 Prismatic, 1 Amber Phosphor, 2 Ion Ice, 3 Stereo Split).
+    pub vis_variant: u32,
+    /// Per-visualizer scalar parameters (Visualizer 29 receives true source-ordered L/R VUs).
+    pub vis_param0: f32,
+    pub vis_param1: f32,
+    // Tail padding keeping the struct a multiple of 16 bytes so the Rust and WGSL
+    // AudioUniforms layouts stay byte-identical (see test_uniform_size_alignment).
+    pub _pad6: u32,
 }
 
 pub const WAVEFORM_HISTORY_RING_CAP: usize = 144;
