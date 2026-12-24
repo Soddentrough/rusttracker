@@ -1846,99 +1846,6 @@ fn cyber_add_quad(
     indices.extend_from_slice(&[start, start + 1, start + 2, start, start + 2, start + 3]);
 }
 
-fn cyber_add_box(
-    vertices: &mut Vec<Vertex>,
-    indices: &mut Vec<u32>,
-    center: [f32; 3],
-    size: [f32; 3],
-    rot_y: f32,
-    mat: f32,
-) {
-    let hx = size[0] / 2.0;
-    let hy = size[1] / 2.0;
-    let hz = size[2] / 2.0;
-    let cos_r = rot_y.cos();
-    let sin_r = rot_y.sin();
-
-    let rotate_pt = |p: [f32; 3]| -> [f32; 3] {
-        let rx = p[0] * cos_r + p[2] * sin_r;
-        let rz = -p[0] * sin_r + p[2] * cos_r;
-        [rx + center[0], p[1] + center[1], rz + center[2]]
-    };
-    let rotate_norm = |n: [f32; 3]| -> [f32; 3] {
-        let rx = n[0] * cos_r + n[2] * sin_r;
-        let rz = -n[0] * sin_r + n[2] * cos_r;
-        [rx, n[1], rz]
-    };
-
-    cyber_add_quad(
-        vertices,
-        indices,
-        rotate_pt([-hx, -hy, hz]),
-        rotate_pt([hx, -hy, hz]),
-        rotate_pt([hx, hy, hz]),
-        rotate_pt([-hx, hy, hz]),
-        rotate_norm([0.0, 0.0, 1.0]),
-        mat,
-        center[1] + hy,
-    );
-    cyber_add_quad(
-        vertices,
-        indices,
-        rotate_pt([hx, -hy, -hz]),
-        rotate_pt([-hx, -hy, -hz]),
-        rotate_pt([-hx, hy, -hz]),
-        rotate_pt([hx, hy, -hz]),
-        rotate_norm([0.0, 0.0, -1.0]),
-        mat,
-        center[1] + hy,
-    );
-    cyber_add_quad(
-        vertices,
-        indices,
-        rotate_pt([-hx, -hy, -hz]),
-        rotate_pt([-hx, -hy, hz]),
-        rotate_pt([-hx, hy, hz]),
-        rotate_pt([-hx, hy, -hz]),
-        rotate_norm([-1.0, 0.0, 0.0]),
-        mat,
-        center[1] + hy,
-    );
-    cyber_add_quad(
-        vertices,
-        indices,
-        rotate_pt([hx, -hy, hz]),
-        rotate_pt([hx, -hy, -hz]),
-        rotate_pt([hx, hy, -hz]),
-        rotate_pt([hx, hy, hz]),
-        rotate_norm([1.0, 0.0, 0.0]),
-        mat,
-        center[1] + hy,
-    );
-    cyber_add_quad(
-        vertices,
-        indices,
-        rotate_pt([-hx, hy, hz]),
-        rotate_pt([hx, hy, hz]),
-        rotate_pt([hx, hy, -hz]),
-        rotate_pt([-hx, hy, -hz]),
-        rotate_norm([0.0, 1.0, 0.0]),
-        mat,
-        center[1] + hy,
-    );
-    cyber_add_quad(
-        vertices,
-        indices,
-        rotate_pt([-hx, -hy, -hz]),
-        rotate_pt([hx, -hy, -hz]),
-        rotate_pt([hx, -hy, hz]),
-        rotate_pt([-hx, -hy, hz]),
-        rotate_norm([0.0, -1.0, 0.0]),
-        mat,
-        center[1] - hy,
-    );
-}
-
 struct ObjFaceTri {
     verts: [(usize, usize); 3],
     mat: f32,
@@ -2013,6 +1920,8 @@ fn parse_obj_template(obj_src: &str, default_mat: f32) -> ParsedObjTemplate {
                 "hazard_trim" => 6.0,
                 "paint" => 3.0,
                 "glass" => 4.0,
+                "headlight" => 5.0,
+                "foglight" => 5.5,
                 "taillight" => 6.0,
                 "tire" => 7.0,
                 "rim" => 7.5,
@@ -2084,9 +1993,17 @@ fn instantiate_obj_template(
         ]
     };
     let transform_norm = |n: [f32; 3]| -> [f32; 3] {
-        let rx = n[0] * cos_r + n[2] * sin_r;
-        let rz = -n[0] * sin_r + n[2] * cos_r;
-        [rx, n[1], rz]
+        let sx = n[0] / scale[0].max(1e-6);
+        let sy = n[1] / scale[1].max(1e-6);
+        let sz = n[2] / scale[2].max(1e-6);
+        let rx = sx * cos_r + sz * sin_r;
+        let rz = -sx * sin_r + sz * cos_r;
+        let len = (rx * rx + sy * sy + rz * rz).sqrt();
+        if len > 1e-6 {
+            [rx / len, sy / len, rz / len]
+        } else {
+            [0.0, 1.0, 0.0]
+        }
     };
 
     for tri in &template.tris {
@@ -2191,190 +2108,126 @@ pub fn generate_synthwave_racer_mesh() -> (Vec<Vertex>, Vec<u32>) {
             z0,
         );
 
-        // Concrete K-Rail Barriers (mat = 2.0)
-        cyber_add_box(
-            &mut vertices,
-            &mut indices,
-            [-road_half_w - 1.2, 0.45, (z0 + z1) / 2.0],
-            [0.35, 0.75, seg_len],
-            0.0,
-            2.0,
-        );
-        cyber_add_box(
-            &mut vertices,
-            &mut indices,
-            [road_half_w + 1.2, 0.45, (z0 + z1) / 2.0],
-            [0.35, 0.75, seg_len],
-            0.0,
-            2.0,
-        );
+        // Continuous Extruded Tapered Jersey K-Rail Barriers (mat = 2.0) — no hidden end-caps
+        for side in [-1.0_f32, 1.0_f32] {
+            let prof = [
+                (side * (road_half_w + 0.90), 0.0_f32),
+                (side * (road_half_w + 1.02), 0.26_f32),
+                (side * (road_half_w + 1.08), 0.78_f32),
+                (side * (road_half_w + 1.38), 0.78_f32),
+                (side * (road_half_w + 1.46), 0.0_f32),
+            ];
+            let face_norms: [[f32; 3]; 4] = [
+                {
+                    let len = (0.26_f32 * 0.26 + 0.12 * 0.12).sqrt();
+                    [-side * 0.26 / len, 0.12 / len, 0.0]
+                },
+                {
+                    let len = (0.52_f32 * 0.52 + 0.06 * 0.06).sqrt();
+                    [-side * 0.52 / len, 0.06 / len, 0.0]
+                },
+                [0.0, 1.0, 0.0],
+                {
+                    let len = (0.78_f32 * 0.78 + 0.08 * 0.08).sqrt();
+                    [side * 0.78 / len, 0.08 / len, 0.0]
+                },
+            ];
+            for k in 0..4 {
+                let (x0, y0) = prof[k];
+                let (x1, y1) = prof[k + 1];
+                let (p0, p1, p2, p3) = if side > 0.0 {
+                    ([x0, y0, z0], [x1, y1, z0], [x1, y1, z1], [x0, y0, z1])
+                } else {
+                    ([x1, y1, z0], [x0, y0, z0], [x0, y0, z1], [x1, y1, z1])
+                };
+                cyber_add_quad(
+                    &mut vertices,
+                    &mut indices,
+                    p0,
+                    p1,
+                    p2,
+                    p3,
+                    face_norms[k],
+                    2.0,
+                    z0,
+                );
+            }
+
+            // Coastal Highway Shoulder / Causeway Verge (mat = 1.6) so lamps & palms sit on solid ground
+            let v_in = side * (road_half_w + 1.44);
+            let v_mid = side * (road_half_w + 5.40);
+            let v_out = side * (road_half_w + 6.40);
+            let (t0, t1, t2, t3) = if side > 0.0 {
+                (
+                    [v_in, 0.03, z0],
+                    [v_mid, 0.0, z0],
+                    [v_mid, 0.0, z1],
+                    [v_in, 0.03, z1],
+                )
+            } else {
+                (
+                    [v_mid, 0.0, z0],
+                    [v_in, 0.03, z0],
+                    [v_in, 0.03, z1],
+                    [v_mid, 0.0, z1],
+                )
+            };
+            cyber_add_quad(
+                &mut vertices,
+                &mut indices,
+                t0,
+                t1,
+                t2,
+                t3,
+                [0.0, 1.0, 0.0],
+                1.6,
+                z0,
+            );
+            let wall_len = (1.0_f32 * 1.0 + 0.22 * 0.22).sqrt();
+            let wall_norm = [side * 0.22 / wall_len, 1.0 / wall_len, 0.0];
+            let (s0, s1, s2, s3) = if side > 0.0 {
+                (
+                    [v_mid, 0.0, z0],
+                    [v_out, -0.22, z0],
+                    [v_out, -0.22, z1],
+                    [v_mid, 0.0, z1],
+                )
+            } else {
+                (
+                    [v_out, -0.22, z0],
+                    [v_mid, 0.0, z0],
+                    [v_mid, 0.0, z1],
+                    [v_out, -0.22, z1],
+                )
+            };
+            cyber_add_quad(
+                &mut vertices,
+                &mut indices,
+                s0,
+                s1,
+                s2,
+                s3,
+                wall_norm,
+                1.6,
+                z0,
+            );
+        }
     }
 
-    // 3. Embedded 3D Low-Poly Supercar Model (.OBJ), grounded cleanly on y = 0.0
-    // Recompute crisp flat facet normals for non-wheel triangles to eliminate blotchy smoothed
-    // corner shading visible from close-up & front three-quarter camera angles.
+    // 3. Embedded 3D Watertight Supercar Model (.OBJ), grounded cleanly on y = 0.0
+    // Crease-angle normals are pre-computed by tools/generate_models.py and preserved directly.
     let car_origin = [0.0_f32, 0.375, 5.2];
     let car_template = parse_obj_template(
         include_str!("../../../../src/assets/models/supercar_f40.obj"),
         3.0,
     );
-    for tri in &car_template.tris {
-        let is_wheel = (tri.mat - 7.0).abs() < 0.05 || (tri.mat - 7.5).abs() < 0.05;
-        let get_pos = |idx: usize| -> [f32; 3] {
-            if idx < car_template.positions.len() {
-                let p = car_template.positions[idx];
-                [
-                    p[0] + car_origin[0],
-                    p[1] + car_origin[1],
-                    p[2] + car_origin[2],
-                ]
-            } else {
-                car_origin
-            }
-        };
-        let p0 = get_pos(tri.verts[0].0);
-        let p1 = get_pos(tri.verts[1].0);
-        let p2 = get_pos(tri.verts[2].0);
-
-        let flat_norm = {
-            let e1 = [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]];
-            let e2 = [p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]];
-            let cx = e1[1] * e2[2] - e1[2] * e2[1];
-            let cy = e1[2] * e2[0] - e1[0] * e2[2];
-            let cz = e1[0] * e2[1] - e1[1] * e2[0];
-            let len = (cx * cx + cy * cy + cz * cz).sqrt();
-            if len > 1e-6 {
-                [cx / len, cy / len, cz / len]
-            } else {
-                [0.0, 1.0, 0.0]
-            }
-        };
-
-        let start_idx = vertices.len() as u32;
-        for &(v_i, vn_i) in &tri.verts {
-            let pos = get_pos(v_i);
-            let norm = if is_wheel && vn_i < car_template.normals.len() {
-                car_template.normals[vn_i]
-            } else {
-                flat_norm
-            };
-            vertices.push(Vertex {
-                position: pos,
-                normal: norm,
-                tex_coords: [tri.mat, car_origin[2]],
-            });
-        }
-        indices.extend_from_slice(&[start_idx, start_idx + 1, start_idx + 2]);
-    }
-
-    // 3b. Structural Underbody Floor Pan, Inner Wheel-Well Liners, Tire Sidewalls, Intake & Headlights
-    // Underbody floor pan & central cabin tub (mat = 8.0)
-    cyber_add_box(
+    instantiate_obj_template(
         &mut vertices,
         &mut indices,
-        [0.0, 0.315, 5.10],
-        [1.54, 0.05, 3.46],
+        &car_template,
+        car_origin,
+        [1.0, 1.0, 1.0],
         0.0,
-        8.0,
-    );
-    cyber_add_box(
-        &mut vertices,
-        &mut indices,
-        [0.0, 0.40, 5.05],
-        [1.36, 0.20, 1.90],
-        0.0,
-        8.0,
-    );
-    // Solid rocker/door inner hulls & low inner wheel-well liners (stay strictly beneath sloping fenders)
-    for &side_x in &[-0.82_f32, 0.82_f32] {
-        cyber_add_box(
-            &mut vertices,
-            &mut indices,
-            [side_x, 0.36, 5.27],
-            [0.20, 0.22, 1.24],
-            0.0,
-            8.0,
-        );
-        // Front & rear dark carbon inner wheel-well tubs strictly inside fender height
-        cyber_add_box(
-            &mut vertices,
-            &mut indices,
-            [side_x * 0.95, 0.31, 6.35],
-            [0.10, 0.24, 0.50],
-            0.0,
-            8.0,
-        );
-        cyber_add_box(
-            &mut vertices,
-            &mut indices,
-            [side_x * 0.95, 0.33, 4.15],
-            [0.10, 0.28, 0.56],
-            0.0,
-            8.0,
-        );
-    }
-    // Rubber tire inner sidewall rings + solid inner wheel barrels (eliminating see-through gap)
-    let sidewall_segs = 24usize;
-    for &(z_ax, y_ax, r_in, r_out) in &[
-        (6.35_f32, 0.315_f32, 0.20_f32, 0.30_f32),
-        (4.15_f32, 0.335_f32, 0.22_f32, 0.335_f32),
-    ] {
-        for &x_face in &[-1.105_f32, -0.895_f32, 0.895_f32, 1.105_f32] {
-            let nx = if x_face.abs() > 1.0 {
-                x_face.signum()
-            } else {
-                -x_face.signum()
-            };
-            for s in 0..sidewall_segs {
-                let a0 = (s as f32 / sidewall_segs as f32) * std::f32::consts::TAU;
-                let a1 = ((s + 1) as f32 / sidewall_segs as f32) * std::f32::consts::TAU;
-                let (s0, c0) = a0.sin_cos();
-                let (s1, c1) = a1.sin_cos();
-                let p_in0 = [x_face, y_ax + s0 * r_in, z_ax + c0 * r_in];
-                let p_out0 = [x_face, y_ax + s0 * r_out, z_ax + c0 * r_out];
-                let p_out1 = [x_face, y_ax + s1 * r_out, z_ax + c1 * r_out];
-                let p_in1 = [x_face, y_ax + s1 * r_in, z_ax + c1 * r_in];
-                cyber_add_quad(
-                    &mut vertices,
-                    &mut indices,
-                    p_in0,
-                    p_out0,
-                    p_out1,
-                    p_in1,
-                    [nx, 0.0, 0.0],
-                    7.0,
-                    5.2,
-                );
-            }
-        }
-    }
-    // Recessed front lower intake fascia & streamlined twin headlights tucked beneath front wedge (mat = 5.0)
-    cyber_add_box(
-        &mut vertices,
-        &mut indices,
-        [0.0, 0.23, 6.90],
-        [1.34, 0.10, 0.14],
-        0.0,
-        8.0,
-    );
-    for &hl_x in &[-0.56_f32, 0.56_f32] {
-        cyber_add_box(
-            &mut vertices,
-            &mut indices,
-            [hl_x, 0.295, 6.96],
-            [0.28, 0.055, 0.12],
-            0.0,
-            5.0,
-        );
-    }
-    // Rear recessed engine bay mesh backing cleanly behind quad taillights
-    cyber_add_box(
-        &mut vertices,
-        &mut indices,
-        [0.0, 0.42, 3.44],
-        [1.52, 0.16, 0.10],
-        0.0,
-        8.0,
     );
 
     // 4. Roadside Streetlamps & Palm Trees (.OBJ Meshes, Extended Ring Behind & Ahead)
@@ -2388,44 +2241,80 @@ pub fn generate_synthwave_racer_mesh() -> (Vec<Vertex>, Vec<u32>) {
     );
     for i in 0..18 {
         let pz = -140.0 + (i as f32) * 26.0;
-        // Left Palm Tree
-        instantiate_obj_template(
-            &mut vertices,
-            &mut indices,
-            &palm_template,
-            [-road_half_w - 3.8, 0.0, pz],
-            [1.0, 1.0, 1.0],
-            (i as f32) * 0.8,
-        );
-        // Right Cobra-Head Streetlamp
+        let is_even = i % 2 == 0;
+        // Streetlamps alternate Left & Right every 26 m (period 52 m per side, 18 lamps total)
+        let (lamp_x, lamp_rot) = if is_even {
+            (road_half_w + 2.4, 0.0_f32) // +X side, arm overhangs inward to +8.4
+        } else {
+            (-road_half_w - 2.4, std::f32::consts::PI) // -X side, arm overhangs inward to -8.4
+        };
         instantiate_obj_template(
             &mut vertices,
             &mut indices,
             &streetlamp_template,
-            [road_half_w + 2.4, 0.0, pz + 13.0],
+            [lamp_x, 0.02, pz],
             [1.0, 1.0, 1.0],
-            std::f32::consts::PI,
+            lamp_rot,
         );
+
+        // Primary palm tree on the opposite side of the road from this station's streetlamp
+        let palm_side = if is_even { -1.0_f32 } else { 1.0_f32 };
+        let palm_x = palm_side * (road_half_w + 3.6 + ((i * 3) % 3) as f32 * 0.35);
+        let s_xz = 0.88 + ((i * 5) % 4) as f32 * 0.085;
+        let s_y = 0.86 + ((i * 7) % 5) as f32 * 0.085;
+        instantiate_obj_template(
+            &mut vertices,
+            &mut indices,
+            &palm_template,
+            [palm_x, 0.01, pz],
+            [s_xz, s_y, s_xz],
+            (i as f32) * 1.15,
+        );
+
+        // 6 secondary accent palms tucked further out on alternating sides between lamp stations
+        if i % 3 == 0 {
+            let sec_side = if (i / 3) % 2 == 0 { 1.0_f32 } else { -1.0_f32 };
+            let sec_s = 0.78 + ((i * 2) % 3) as f32 * 0.07;
+            instantiate_obj_template(
+                &mut vertices,
+                &mut indices,
+                &palm_template,
+                [sec_side * (road_half_w + 4.4), 0.01, pz + 13.0],
+                [sec_s, sec_s + 0.05, sec_s],
+                (i as f32) * 1.9 + 0.7,
+            );
+        }
     }
 
-    // 5. Distant Horizon Skyscrapers (.OBJ Meshes, Forward Skyline + Rear Coastline Silhouettes)
-    let skyscraper_template = parse_obj_template(
+    // 5. Distant Horizon Skyscrapers (3 Varied .OBJ Archetypes, Forward Skyline + Rear Coastline)
+    let sky_artdeco = parse_obj_template(
         include_str!("../../../../src/assets/models/skyscraper.obj"),
         12.0,
     );
+    let sky_wedge = parse_obj_template(
+        include_str!("../../../../src/assets/models/skyscraper_wedge.obj"),
+        12.0,
+    );
+    let sky_twin = parse_obj_template(
+        include_str!("../../../../src/assets/models/skyscraper_twin.obj"),
+        12.0,
+    );
+    let sky_templates = [&sky_artdeco, &sky_wedge, &sky_twin];
     for i in 0..16 {
         // Twin flanking downtown clusters leaving central sun corridor (|tx| >= 38.0) open
         let side = if i < 8 { -1.0_f32 } else { 1.0_f32 };
         let k = (i % 8) as f32;
         let tx = side * (38.0 + k * 21.0);
         let tz = 260.0 + ((i * 7) % 5) as f32 * 14.0;
-        let s = 0.75 + ((i * 3) % 4) as f32 * 0.15;
+        let sx = 0.80 + ((i * 3) % 4) as f32 * 0.14;
+        let sy = 0.72 + ((i * 5) % 5) as f32 * 0.14;
+        let sz = 0.80 + ((i * 2) % 3) as f32 * 0.12;
         instantiate_obj_template(
             &mut vertices,
             &mut indices,
-            &skyscraper_template,
+            sky_templates[i % sky_templates.len()],
             [tx, -2.0, tz],
-            [s, s, s],
+            [sx, sy, sz],
             (i as f32) * 0.5,
         );
     }
@@ -2434,13 +2323,15 @@ pub fn generate_synthwave_racer_mesh() -> (Vec<Vertex>, Vec<u32>) {
         let k = (i % 4) as f32;
         let tx = side * (32.0 + k * 34.0);
         let tz = -245.0 - ((i * 5) % 4) as f32 * 12.0;
-        let s = 0.72 + ((i * 3) % 4) as f32 * 0.14;
+        let sx = 0.76 + ((i * 3) % 4) as f32 * 0.14;
+        let sy = 0.70 + ((i * 7) % 4) as f32 * 0.16;
+        let sz = 0.78 + ((i * 2) % 3) as f32 * 0.12;
         instantiate_obj_template(
             &mut vertices,
             &mut indices,
-            &skyscraper_template,
+            sky_templates[(i + 1) % sky_templates.len()],
             [tx, -2.0, tz],
-            [s, s, s],
+            [sx, sy, sz],
             (i as f32) * 0.7,
         );
     }
