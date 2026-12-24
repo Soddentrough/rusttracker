@@ -2,7 +2,7 @@
 // RustTracker — Harmonic Fluid Score Fragment Shader (ID 33)
 // Lower 38%: scrolling glowing pitch-spline music sheet & chord rungs.
 // Surface (uv.y = 0.62): incandescent emission nodes & anamorphic lens flare.
-// Upper 62%: swirling Stable Fluids dye plumes + sparkling advected dust.
+// Upper 62%: swirling Stable Fluids dye plumes with fluid-driven silky sheen.
 // =====================================================
 
 // INCLUDE: common
@@ -52,49 +52,91 @@ fn pitch_spectrum_color(t_in: f32) -> vec3<f32> {
     }
 }
 
-fn sample_dye(p: vec2<f32>) -> vec4<f32> {
-    let cx = clamp(p.x, 0.5, f32(DYE_W) - 1.5);
-    let cy = clamp(p.y, 0.5, f32(DYE_H) - 1.5);
-    let x0 = i32(floor(cx));
-    let y0 = i32(floor(cy));
-    let fx = cx - f32(x0);
-    let fy = cy - f32(y0);
-
-    let d00 = dye_grid[u32(y0) * DYE_W + u32(x0)];
-    let d10 = dye_grid[u32(y0) * DYE_W + u32(x0 + 1)];
-    let d01 = dye_grid[u32(y0 + 1) * DYE_W + u32(x0)];
-    let d11 = dye_grid[u32(y0 + 1) * DYE_W + u32(x0 + 1)];
-
-    return mix(mix(d00, d10, fx), mix(d01, d11, fx), fy);
+struct DyeRowEval {
+    dye: vec4<f32>,
+    h: f32,
+    dh_dx: f32,
+    c1: vec4<f32>,
+    c2: vec4<f32>,
 }
 
-fn sample_sparkles(p_dye: vec2<f32>) -> vec3<f32> {
-    let cx = i32(floor(p_dye.x));
-    let cy = i32(floor(p_dye.y));
-    var acc = vec3<f32>(0.0);
+struct DyeSample {
+    dye: vec4<f32>,
+    grad: vec2<f32>,
+}
 
-    for (var oy = -1; oy <= 1; oy = oy + 1) {
-        for (var ox = -1; ox <= 1; ox = ox + 1) {
-            let sx = cx + ox;
-            let sy = cy + oy;
-            if (sx >= 0 && sx < i32(DYE_W) && sy >= 0 && sy < i32(DYE_H)) {
-                let packed = sparkle_grid[u32(sy) * DYE_W + u32(sx)];
-                if (packed > 0u) {
-                    let bright = f32(packed >> 16u) / 65535.0;
-                    let hue = f32((packed >> 8u) & 0xFFu) / 255.0;
-                    let center = vec2<f32>(f32(sx) + 0.5, f32(sy) + 0.5);
-                    let d = p_dye - center;
-                    let r2 = dot(d, d);
-                    let core = exp(-r2 * 14.0);
-                    let halo = exp(-r2 * 4.5) * 0.08;
-                    let base_col = pitch_spectrum_color(hue);
-                    let tint = mix(base_col, vec3<f32>(1.0, 0.98, 0.95), core * 0.65);
-                    acc += tint * bright * (core * 1.8 + halo);
-                }
-            }
-        }
-    }
-    return acc;
+fn catmull_rom_dw(t: f32) -> vec4<f32> {
+    let t2 = t * t;
+    return vec4<f32>(
+        -0.5 + 2.0 * t - 1.5 * t2,
+        -5.0 * t + 4.5 * t2,
+        0.5 + 4.0 * t - 4.5 * t2,
+        -t + 1.5 * t2
+    );
+}
+
+fn dye_at(x: i32, y: i32) -> vec4<f32> {
+    let cx = clamp(x, 0, i32(DYE_W) - 1);
+    let cy = clamp(y, 0, i32(DYE_H) - 1);
+    return dye_grid[u32(cy) * DYE_W + u32(cx)];
+}
+
+fn dye_height(c: vec4<f32>) -> f32 {
+    return c.a + 0.35 * dot(c.rgb, vec3<f32>(0.299, 0.587, 0.114));
+}
+
+fn eval_dye_row(ix: i32, sy: i32, wx: vec4<f32>, dwx: vec4<f32>) -> DyeRowEval {
+    let c0 = dye_at(ix - 1, sy);
+    let c1 = dye_at(ix, sy);
+    let c2 = dye_at(ix + 1, sy);
+    let c3 = dye_at(ix + 2, sy);
+
+    let dye = c0 * wx.x + c1 * wx.y + c2 * wx.z + c3 * wx.w;
+    let h0 = dye_height(c0);
+    let h1 = dye_height(c1);
+    let h2 = dye_height(c2);
+    let h3 = dye_height(c3);
+    let h = h0 * wx.x + h1 * wx.y + h2 * wx.z + h3 * wx.w;
+    let dh_dx = h0 * dwx.x + h1 * dwx.y + h2 * dwx.z + h3 * dwx.w;
+
+    var out: DyeRowEval;
+    out.dye = dye;
+    out.h = h;
+    out.dh_dx = dh_dx;
+    out.c1 = c1;
+    out.c2 = c2;
+    return out;
+}
+
+fn sample_dye_field(p: vec2<f32>) -> DyeSample {
+    let cx = clamp(p.x, 0.0, f32(DYE_W) - 1.001);
+    let cy = clamp(p.y, 0.0, f32(DYE_H) - 1.001);
+    let ix = i32(floor(cx));
+    let iy = i32(floor(cy));
+    let fx = cx - f32(ix);
+    let fy = cy - f32(iy);
+
+    let wx = catmull_rom_w(fx);
+    let wy = catmull_rom_w(fy);
+    let dwx = catmull_rom_dw(fx);
+    let dwy = catmull_rom_dw(fy);
+
+    let r0 = eval_dye_row(ix, iy - 1, wx, dwx);
+    let r1 = eval_dye_row(ix, iy, wx, dwx);
+    let r2 = eval_dye_row(ix, iy + 1, wx, dwx);
+    let r3 = eval_dye_row(ix, iy + 2, wx, dwx);
+
+    let dye_sum = r0.dye * wy.x + r1.dye * wy.y + r2.dye * wy.z + r3.dye * wy.w;
+    let d_min = min(min(r1.c1, r1.c2), min(r2.c1, r2.c2));
+    let d_max = max(max(r1.c1, r1.c2), max(r2.c1, r2.c2));
+
+    let dh_dx = r0.dh_dx * wy.x + r1.dh_dx * wy.y + r2.dh_dx * wy.z + r3.dh_dx * wy.w;
+    let dh_dy = r0.h * dwy.x + r1.h * dwy.y + r2.h * dwy.z + r3.h * dwy.w;
+
+    var out: DyeSample;
+    out.dye = clamp(dye_sum, d_min, d_max);
+    out.grad = vec2<f32>(dh_dx, dh_dy);
+    return out;
 }
 
 @fragment
@@ -124,27 +166,54 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
             chamber_v * f32(DYE_H - 1u)
         );
 
-        let dye_c = sample_dye(p_dye);
-        let d_l = sample_dye(p_dye - vec2<f32>(1.0, 0.0)).a;
-        let d_r = sample_dye(p_dye + vec2<f32>(1.0, 0.0)).a;
-        let d_d = sample_dye(p_dye - vec2<f32>(0.0, 1.0)).a;
-        let d_u = sample_dye(p_dye + vec2<f32>(0.0, 1.0)).a;
-        let grad_d = length(vec2<f32>(d_r - d_l, d_u - d_d));
+        let sample = sample_dye_field(p_dye);
+        let dye_c = sample.dye;
+        let grad_h = sample.grad;
+        let grad_mag = length(grad_h);
 
-        // Sculptural translucent ink-in-water shading: crisp folds + velvety saturated cores
+        // Sculptural translucent ink-in-water shading: velvety saturated cores + smooth bicubic folds
         let d = dye_c.a;
         let chroma = dye_c.rgb / max(d, 0.001);
         let ink_alpha = 1.0 - exp(-d * 0.95);
-        let depth_shade = mix(1.00, 0.72, smoothstep(0.35, 1.5, d)) + min(grad_d * 0.55, 0.42);
+        let depth_shade = mix(1.00, 0.68, smoothstep(0.30, 1.45, d)) + min(grad_mag * 0.24, 0.22);
         let plume_rgb = chroma * ink_alpha * depth_shade * 0.78;
+
+        // Fluid-driven silky & iridescent sheen from continuous C1 dye-surface normals
+        let n = normalize(vec3<f32>(-grad_h.x * 2.6, -grad_h.y * 2.6, 1.0));
+        let v_dir = vec3<f32>(0.0, 0.0, 1.0);
+        let l_top = normalize(vec3<f32>(0.25, 0.85, 0.46));
+        let h_top = normalize(l_top + v_dir);
+        let l_bot = normalize(vec3<f32>(0.0, -0.86, 0.51));
+        let h_bot = normalize(l_bot + v_dir);
+
+        let sheen_mask = ink_alpha * smoothstep(0.025, 0.18, d);
+        let slope_mask = smoothstep(0.025, 0.26, grad_mag);
+        let treble_shimmer = 0.85 + 0.35 * clamp(params.audio_levels.z, 0.0, 1.0);
+
+        let ndh_top = max(dot(n, h_top), 0.0);
+        let spec_silk = pow(ndh_top, 12.0) * (0.25 + 0.75 * slope_mask) * 0.18;
+        let spec_wet = pow(ndh_top, 36.0) * slope_mask * 0.38;
+
+        let ndh_bot = max(dot(n, h_bot), 0.0);
+        let horizon_falloff = exp(-chamber_v * 1.45);
+        let under_rim = pow(ndh_bot, 14.0) * slope_mask * horizon_falloff * 0.26;
+
+        let fresnel = pow(1.0 - clamp(n.z, 0.0, 1.0), 2.1);
+
+        let irid = iridescence_cos(dot(n.xy, vec2<f32>(0.65, 0.45)) * 0.45 + d * 0.30 + time_s * 0.04);
+        let pearl_col = mix(chroma, mix(vec3<f32>(1.0, 0.98, 0.96), irid, 0.40), 0.52);
+        let wet_col = mix(chroma, vec3<f32>(1.0, 0.99, 0.97), 0.68);
+        let under_col = mix(chroma, vec3<f32>(0.72, 0.88, 1.0), 0.32);
+
+        let sheen_rgb = (
+            pearl_col * (spec_silk + fresnel * 0.28)
+            + wet_col * spec_wet
+            + under_col * under_rim
+        ) * sheen_mask * treble_shimmer;
 
         // Soft fade right across the membrane line for clean boundary integration
         let above_mask = smoothstep_r(surface_y + 0.008, surface_y - 0.004, uv.y);
-        col += plume_rgb * above_mask;
-
-        // Fluid-advected pinpoint glitter dust
-        let sparks = sample_sparkles(p_dye);
-        col += sparks * 0.95 * above_mask;
+        col += (plume_rgb + sheen_rgb) * above_mask;
     }
 
     // 3. Surface membrane horizon + active emitter nodes + downward light spill

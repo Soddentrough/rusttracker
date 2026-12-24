@@ -6041,10 +6041,12 @@ impl VulkanEngine {
                         compute_pass.set_bind_group(1, Some(bg1_cur), &[]);
                         compute_pass.dispatch_workgroups(FLUID_DYE_WG_X, FLUID_DYE_WG_Y, 1);
 
-                        compute_pass.set_pipeline(p_part);
-                        compute_pass.set_bind_group(0, Some(&self.fluid_compute_bg0_ab), &[]);
-                        compute_pass.set_bind_group(1, Some(bg1_cur), &[]);
-                        compute_pass.dispatch_workgroups(FLUID_PARTICLE_WG, 1, 1);
+                        if vis_def.id != 33 {
+                            compute_pass.set_pipeline(p_part);
+                            compute_pass.set_bind_group(0, Some(&self.fluid_compute_bg0_ab), &[]);
+                            compute_pass.set_bind_group(1, Some(bg1_cur), &[]);
+                            compute_pass.dispatch_workgroups(FLUID_PARTICLE_WG, 1, 1);
+                        }
 
                         self.fluid_dye_ping = !self.fluid_dye_ping;
                     }
