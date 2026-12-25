@@ -5,11 +5,15 @@ use std::sync::Arc;
 pub use rt_core::state::{push_planar_lookahead_slices, update_lookahead_timeline_from_queue};
 
 mod dsp;
+#[cfg(target_os = "linux")]
+mod mpegh_output;
 mod playback;
 mod sources;
 mod topology;
 mod upmixer;
 mod video_decode;
+#[cfg(windows)]
+mod wasapi_exclusive;
 
 pub use dsp::*;
 pub use playback::*;
@@ -20,7 +24,10 @@ pub use video_decode::*;
 
 pub(in crate::audio) use dsp::spawn_dsp_thread_with_recycle;
 pub(in crate::audio) use playback::{
-    decode_single_audio_chunk, process_decoder_state_requests, push_chunk_lookahead_slices,
+    allocate_rt_dsp_pool, compute_fft_mono_sample, decode_single_audio_chunk,
+    flush_stale_ready_chunks, pop_ready_with_timeout, populate_state_from_audio_source,
+    process_decoder_state_requests, push_chunk_lookahead_slices, seed_audio_chunk_pool,
+    try_build_rt_dsp_message,
 };
 pub(in crate::audio) use video_decode::spawn_media_decoder_threads;
 

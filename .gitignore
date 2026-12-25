@@ -13,6 +13,7 @@ windows_release/
 windows_release_*/
 AppDir/
 target_appimage/
+target-steamos/
 extracted_deb/
 /rusttracker.png
 macos_release/

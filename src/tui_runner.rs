@@ -535,13 +535,13 @@ where
     loop {
         if is_first_frame {
             is_first_frame = false;
-            let mut state = app_state.lock().unwrap();
+            let mut state = app_state.lock().unwrap_or_else(|e| e.into_inner());
             state.is_paused = false;
             state.sync_rt_control();
         }
 
         let (load_path, resume_pos_on_reload) = {
-            let mut state = app_state.lock().unwrap();
+            let mut state = app_state.lock().unwrap_or_else(|e| e.into_inner());
             state.sync_rt_control();
             let pending_new_track_load = state.load_request.is_some();
             let mut resume_pos_on_reload: Option<f64> = None;
@@ -661,9 +661,14 @@ where
 
         if let Some(path) = load_path {
             let is_mic = crate::state::is_mic_uri(&path)
-                || ((is_mic_launch || app_state.lock().unwrap().is_mic_input) && path.is_empty());
+                || ((is_mic_launch
+                    || app_state
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .is_mic_input)
+                    && path.is_empty());
             {
-                let mut state = app_state.lock().unwrap();
+                let mut state = app_state.lock().unwrap_or_else(|e| e.into_inner());
                 let preferred_dev = crate::state::device_from_mic_uri(&path).map(|s| s.to_string());
                 state.set_mic_input_mode(is_mic, preferred_dev);
             }
@@ -675,7 +680,7 @@ where
             };
 
             if !path_exists {
-                let mut state = app_state.lock().unwrap();
+                let mut state = app_state.lock().unwrap_or_else(|e| e.into_inner());
                 state.osd_text = Some(format!(
                     "File Not Found: {}",
                     std::path::Path::new(&path)
@@ -705,7 +710,7 @@ where
             } else {
                 let _ = active_stream.take(); // DROP OLD STREAM FIRST
                 {
-                    let mut state = app_state.lock().unwrap();
+                    let mut state = app_state.lock().unwrap_or_else(|e| e.into_inner());
                     if !state.show_surround_eq {
                         state.tui_center_view = None;
                     }
@@ -728,7 +733,7 @@ where
                 }
 
                 if let Some(stream) = loaded_stream {
-                    let mut state = app_state.lock().unwrap();
+                    let mut state = app_state.lock().unwrap_or_else(|e| e.into_inner());
                     state.file_loaded = true;
                     state.song_title = if is_mic {
                         "Microphone Input".to_string()
@@ -752,7 +757,7 @@ where
                     state.sync_rt_control();
                     active_stream = Some(stream);
                 } else {
-                    let mut state = app_state.lock().unwrap();
+                    let mut state = app_state.lock().unwrap_or_else(|e| e.into_inner());
                     state.lyrics = None;
                     let err_msg = last_err
                         .map(|e| format!("{:?}", e))
@@ -793,7 +798,7 @@ where
                 .clamp(0.001, 0.1);
             last_frame = now;
             let time_scale = (tui_dt * 60.0).clamp(0.15, 3.0);
-            let mut state = app_state.lock().unwrap();
+            let mut state = app_state.lock().unwrap_or_else(|e| e.into_inner());
 
             state.tui_uptime_seconds += tui_dt;
             state.tick_osd_timer(tui_dt);
@@ -887,7 +892,7 @@ where
             loop {
                 match event::read()? {
                     CEvent::Key(key) => {
-                        let mut state = app_state.lock().unwrap();
+                        let mut state = app_state.lock().unwrap_or_else(|e| e.into_inner());
                         if handle_tui_key_event(&mut state, key) {
                             drop(state);
                             drop(active_stream);
@@ -896,7 +901,7 @@ where
                         state.sync_rt_control();
                     }
                     CEvent::Mouse(mouse) => {
-                        let mut state = app_state.lock().unwrap();
+                        let mut state = app_state.lock().unwrap_or_else(|e| e.into_inner());
                         handle_tui_mouse_event(&mut state, mouse, term_area);
                         state.sync_rt_control();
                     }

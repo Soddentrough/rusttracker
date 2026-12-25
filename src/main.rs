@@ -18,6 +18,7 @@ use std::{
 use rusttracker::{audio, engine, ipc, lyrics, playlist, state, touch, ui};
 
 mod cli;
+mod gui_helpers;
 mod gui_runner;
 mod steam;
 mod tui_runner;
@@ -157,7 +158,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let app_state = Arc::new(Mutex::new(AppState::new(title)));
 
     {
-        let mut state = app_state.lock().unwrap();
+        let mut state = app_state.lock().unwrap_or_else(|e| e.into_inner());
         state.set_audio_devices(
             crate::audio::get_available_audio_devices(false),
             crate::audio::get_available_audio_devices(true),
@@ -211,7 +212,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         };
         match audio::start_audio_thread(&file_path, args.mic, Arc::clone(&app_state)) {
             Ok(stream) => {
-                let mut state = app_state.lock().unwrap();
+                let mut state = app_state.lock().unwrap_or_else(|e| e.into_inner());
                 state.file_loaded = true;
                 state.lyrics = lyrics;
                 reconcile_post_load_cli_audio_osd(&mut state, &args);

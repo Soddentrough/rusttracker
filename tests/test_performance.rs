@@ -3210,8 +3210,8 @@ fn test_neon_acoustic_studio_smoke_blasts_and_toggle() {
         uniforms.smooth_time = render_smooth_time;
         let (cam_eye, cam_target) =
             engine::compute_neon_acoustic_studio_camera(render_smooth_time as f64);
-        let cam_view = glam::Mat4::look_at_rh(cam_eye, cam_target, glam::Vec3::Y);
-        let cam_proj = glam::Mat4::perspective_rh_gl(
+        let cam_view = glam::camera::rh::view::look_at_mat4(cam_eye, cam_target, glam::Vec3::Y);
+        let cam_proj = glam::camera::rh::proj::opengl::perspective(
             64.0_f32.to_radians(),
             r_w as f32 / r_h as f32,
             0.1,
@@ -3723,7 +3723,8 @@ fn test_neon_acoustic_studio_smoke_blasts_and_toggle() {
         ] {
             let (shot_eye, shot_target) =
                 engine::compute_neon_acoustic_studio_camera(shot_play_time);
-            let shot_view = glam::Mat4::look_at_rh(shot_eye, shot_target, glam::Vec3::Y);
+            let shot_view =
+                glam::camera::rh::view::look_at_mat4(shot_eye, shot_target, glam::Vec3::Y);
             let shot_cam = engine::CameraUniforms {
                 view_matrix: shot_view.to_cols_array_2d(),
                 proj_matrix: cam_proj.to_cols_array_2d(),
@@ -4208,9 +4209,9 @@ fn test_gpu_bioluminescent_waves_render_and_compute() {
         for (w, h, top_down, filename) in cases {
             let aspect = w as f32 / h as f32;
             let fov_y = 48.0_f32.to_radians();
-            let proj = glam::Mat4::perspective_rh_gl(fov_y, aspect, 0.1, 1000.0);
+            let proj = glam::camera::rh::proj::opengl::perspective(fov_y, aspect, 0.1, 1000.0);
             let (eye, target, up) = engine::compute_biolum_camera(play_time, top_down);
-            let view = glam::Mat4::look_at_rh(eye, target, up);
+            let view = glam::camera::rh::view::look_at_mat4(eye, target, up);
 
             let cam_u = engine::CameraUniforms {
                 view_matrix: view.to_cols_array_2d(),
@@ -4418,9 +4419,14 @@ fn test_gpu_bioluminescent_waves_render_and_compute() {
             let w = 1280u32;
             let h = 720u32;
             let aspect = w as f32 / h as f32;
-            let proj = glam::Mat4::perspective_rh_gl(48.0_f32.to_radians(), aspect, 0.1, 1000.0);
+            let proj = glam::camera::rh::proj::opengl::perspective(
+                48.0_f32.to_radians(),
+                aspect,
+                0.1,
+                1000.0,
+            );
             let (eye, target, up) = engine::compute_biolum_camera(play_time, false);
-            let view = glam::Mat4::look_at_rh(eye, target, up);
+            let view = glam::camera::rh::view::look_at_mat4(eye, target, up);
             let cam_u = engine::CameraUniforms {
                 view_matrix: view.to_cols_array_2d(),
                 proj_matrix: proj.to_cols_array_2d(),
@@ -6245,8 +6251,8 @@ fn test_synthwave_racer_cameras_and_lighting() {
             } else {
                 base_fov
             };
-            let proj = glam::Mat4::perspective_rh_gl(fov_y, aspect, 0.1, 1000.0);
-            let view = glam::Mat4::look_at_rh(eye, target, up);
+            let proj = glam::camera::rh::proj::opengl::perspective(fov_y, aspect, 0.1, 1000.0);
+            let view = glam::camera::rh::view::look_at_mat4(eye, target, up);
 
             let mut u: engine::AudioUniforms = bytemuck::Zeroable::zeroed();
             u.mode = 14;
@@ -6480,8 +6486,9 @@ fn test_synthwave_racer_cameras_and_lighting() {
                     state::SynthwaveRacerCamera::HeroFront,
                 );
                 let cu = engine::CameraUniforms {
-                    view_matrix: glam::Mat4::look_at_rh(eye, target, up).to_cols_array_2d(),
-                    proj_matrix: glam::Mat4::perspective_rh_gl(
+                    view_matrix: glam::camera::rh::view::look_at_mat4(eye, target, up)
+                        .to_cols_array_2d(),
+                    proj_matrix: glam::camera::rh::proj::opengl::perspective(
                         fov_deg.to_radians(),
                         aspect,
                         0.1,
@@ -8865,8 +8872,9 @@ fn test_fluid_enhancements_ab_capture() {
             ] {
                 let (eye, target, up) = engine::compute_biolum_camera(t_final as f64, top_down);
                 let cam_u = engine::CameraUniforms {
-                    view_matrix: glam::Mat4::look_at_rh(eye, target, up).to_cols_array_2d(),
-                    proj_matrix: glam::Mat4::perspective_rh_gl(
+                    view_matrix: glam::camera::rh::view::look_at_mat4(eye, target, up)
+                        .to_cols_array_2d(),
+                    proj_matrix: glam::camera::rh::proj::opengl::perspective(
                         48.0_f32.to_radians(),
                         aspect,
                         0.1,
@@ -9408,13 +9416,13 @@ fn test_fluid_enhancements_ab_capture() {
 
             let lyrics_scale = (2.2 / aspect).max(1.0);
             let cam_u = engine::CameraUniforms {
-                view_matrix: glam::Mat4::look_at_rh(
+                view_matrix: glam::camera::rh::view::look_at_mat4(
                     glam::Vec3::new(0.0, 0.45 + 0.95 * lyrics_scale, 4.2 * lyrics_scale),
                     glam::Vec3::new(0.0, 0.45, 0.0),
                     glam::Vec3::Y,
                 )
                 .to_cols_array_2d(),
-                proj_matrix: glam::Mat4::perspective_rh_gl(
+                proj_matrix: glam::camera::rh::proj::opengl::perspective(
                     48.0_f32.to_radians(),
                     aspect,
                     0.1,
@@ -9804,9 +9812,13 @@ fn test_fluid_enhancements_ab_capture() {
             let t_final = ((total_frames - 1) as f32 + 0.5) * dt;
             let (cam_eye, cam_target) = engine::compute_neon_acoustic_studio_camera(t_final as f64);
             let cam_u = engine::CameraUniforms {
-                view_matrix: glam::Mat4::look_at_rh(cam_eye, cam_target, glam::Vec3::Y)
-                    .to_cols_array_2d(),
-                proj_matrix: glam::Mat4::perspective_rh_gl(
+                view_matrix: glam::camera::rh::view::look_at_mat4(
+                    cam_eye,
+                    cam_target,
+                    glam::Vec3::Y,
+                )
+                .to_cols_array_2d(),
+                proj_matrix: glam::camera::rh::proj::opengl::perspective(
                     64.0_f32.to_radians(),
                     aspect,
                     0.1,

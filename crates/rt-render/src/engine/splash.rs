@@ -653,7 +653,7 @@ impl SplashCache {
         time: f32,
     ) {
         let ppp = ui.ctx().pixels_per_point().max(0.5);
-        let current_font_tex_size = ui.ctx().fonts_mut(|f| f.font_image_size());
+        let current_font_tex_size = ui.ctx().fonts_mut(|f| f.font_image_resolution());
         let steps = 24usize;
         let rect_same = (title_rect.min.x - self.cached_title_rect.min.x).abs() < 0.5
             && (title_rect.min.y - self.cached_title_rect.min.y).abs() < 0.5
@@ -678,7 +678,7 @@ impl SplashCache {
                 (base_pos.x * ppp).round() / ppp,
                 (base_pos.y * ppp).round() / ppp,
             );
-            let font_tex_size = ui.ctx().fonts_mut(|f| f.font_image_size());
+            let font_tex_size = ui.ctx().fonts_mut(|f| f.font_image_resolution());
             self.cached_font_tex_size = font_tex_size;
             let uv_norm = egui::vec2(
                 1.0 / (font_tex_size[0].max(1) as f32),

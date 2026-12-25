@@ -458,7 +458,8 @@ impl ApplicationHandler<AppCustomEvent> for AndroidRustTrackerApp {
                         eprintln!("[RustTracker] Initializing VulkanEngine for the first time...");
                         let eng = pollster::block_on(VulkanEngine::new(win.clone()));
                         {
-                            let mut app_state = self.app_state.lock().unwrap();
+                            let mut app_state =
+                                self.app_state.lock().unwrap_or_else(|e| e.into_inner());
                             app_state.apply_gpu_capability_profile(
                                 &crate::engine::gpu_adapter_profile_from_wgpu(&eng.adapter_info),
                                 eng.config.width,
@@ -496,7 +497,10 @@ impl ApplicationHandler<AppCustomEvent> for AndroidRustTrackerApp {
         eprintln!("[RustTracker] Android Lifecycle: Suspended");
         self.is_suspended = true;
         self.touch_controller.reset();
-        self.app_state.lock().unwrap().cancel_touch_scrub();
+        self.app_state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .cancel_touch_scrub();
         if let Some(ref mut eng) = self.engine {
             eng.suspend_surface();
         }
@@ -549,7 +553,7 @@ impl ApplicationHandler<AppCustomEvent> for AndroidRustTrackerApp {
                     },
                 ..
             } if c.eq_ignore_ascii_case("s") => {
-                let mut state = self.app_state.lock().unwrap();
+                let mut state = self.app_state.lock().unwrap_or_else(|e| e.into_inner());
                 if !state.is_url_dialog_open {
                     state.show_stats = !state.show_stats;
                     state.osd_text = Some(if state.show_stats {
@@ -571,7 +575,7 @@ impl ApplicationHandler<AppCustomEvent> for AndroidRustTrackerApp {
             }
             WindowEvent::Touch(touch) => {
                 let (modal_open, already_touch_scrubbing) = {
-                    let st = self.app_state.lock().unwrap();
+                    let st = self.app_state.lock().unwrap_or_else(|e| e.into_inner());
                     (
                         st.is_url_dialog_open || st.show_vis_picker,
                         st.is_touch_scrubbing,
@@ -580,14 +584,17 @@ impl ApplicationHandler<AppCustomEvent> for AndroidRustTrackerApp {
                 if modal_open || (self.egui_ctx.egui_is_using_pointer() && !already_touch_scrubbing)
                 {
                     self.touch_controller.reset();
-                    self.app_state.lock().unwrap().cancel_touch_scrub();
+                    self.app_state
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .cancel_touch_scrub();
                 } else {
                     let size = win.inner_size();
                     let scale_factor = (win.scale_factor() as f32).max(1.0);
                     self.touch_controller.set_scale_factor(scale_factor);
                     let is_portrait = size.width < size.height;
                     let (split_ratio, show_hud, state_has_video) = {
-                        let st = self.app_state.lock().unwrap();
+                        let st = self.app_state.lock().unwrap_or_else(|e| e.into_inner());
                         (st.panel_split_ratio, st.show_hud, st.has_video_stream)
                     };
                     let min_h_px = 220.0 * scale_factor;
@@ -643,7 +650,11 @@ impl ApplicationHandler<AppCustomEvent> for AndroidRustTrackerApp {
                 let size = win.inner_size();
                 let scale_factor = (win.scale_factor() as f32).max(1.0);
                 self.touch_controller.set_scale_factor(scale_factor);
-                let has_video = self.app_state.lock().unwrap().has_video_stream
+                let has_video = self
+                    .app_state
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .has_video_stream
                     || self
                         .engine
                         .as_ref()
@@ -686,7 +697,8 @@ impl ApplicationHandler<AppCustomEvent> for AndroidRustTrackerApp {
                                 if let Some(engine) = self.engine.as_mut() {
                                     engine.clear_video_state();
                                 }
-                                let mut state = self.app_state.lock().unwrap();
+                                let mut state =
+                                    self.app_state.lock().unwrap_or_else(|e| e.into_inner());
                                 state.is_paused = true;
                                 state.current_seconds = 0.0;
                                 state.duration_seconds = 0.0;
@@ -715,7 +727,7 @@ impl ApplicationHandler<AppCustomEvent> for AndroidRustTrackerApp {
 
                 // Check for audio device reconnect / track ended / playlist auto-advance / pending load requests
                 let (pending_load, resume_pos_on_reload) = {
-                    let mut state = self.app_state.lock().unwrap();
+                    let mut state = self.app_state.lock().unwrap_or_else(|e| e.into_inner());
                     state.sync_rt_control();
                     let mut resume_pos_on_reload: Option<f64> = None;
                     if state.audio_device_lost {
@@ -791,7 +803,7 @@ impl ApplicationHandler<AppCustomEvent> for AndroidRustTrackerApp {
                     if let Some(pos) = resume_pos_on_reload
                         && pos > 0.1
                     {
-                        let mut state = self.app_state.lock().unwrap();
+                        let mut state = self.app_state.lock().unwrap_or_else(|e| e.into_inner());
                         state.current_seconds = pos;
                         state.seek_request = Some(pos);
                         state.seek_epoch += 1;
@@ -819,7 +831,7 @@ impl ApplicationHandler<AppCustomEvent> for AndroidRustTrackerApp {
                 // Per-frame state update, decay & smoothing (mirrors desktop pipeline)
                 let phase_timer = Instant::now();
                 let (phase_lock_update_us, phase_snapshot_us) = {
-                    let mut state = self.app_state.lock().unwrap();
+                    let mut state = self.app_state.lock().unwrap_or_else(|e| e.into_inner());
                     state.current_fps = fps;
                     state.update_visualizer_perf_guard(dt, self.display_refresh_hz);
                     let time_scale = (dt * 60.0).clamp(0.2, 5.0);
@@ -926,7 +938,8 @@ impl ApplicationHandler<AppCustomEvent> for AndroidRustTrackerApp {
                     )) => {
                         let post_timer = Instant::now();
                         {
-                            let mut state = self.app_state.lock().unwrap();
+                            let mut state =
+                                self.app_state.lock().unwrap_or_else(|e| e.into_inner());
                             state.vis_picker_scroll_to_cursor = false;
                             state.stats.ui_us = state.stats.ui_us * 0.9 + ui_time * 0.1;
                             state.stats.render_us = state.stats.render_us * 0.9 + render_time * 0.1;
@@ -965,30 +978,50 @@ impl ApplicationHandler<AppCustomEvent> for AndroidRustTrackerApp {
                                 }
                                 EngineAction::LoadFiles(files, append) => {
                                     if !files.is_empty() {
-                                        let is_mic = self.app_state.lock().unwrap().is_mic_input;
+                                        let is_mic = self
+                                            .app_state
+                                            .lock()
+                                            .unwrap_or_else(|e| e.into_inner())
+                                            .is_mic_input;
                                         if append && !is_mic {
-                                            let mut state = self.app_state.lock().unwrap();
+                                            let mut state = self
+                                                .app_state
+                                                .lock()
+                                                .unwrap_or_else(|e| e.into_inner());
                                             std::sync::Arc::make_mut(&mut state.playlist)
                                                 .extend(files);
                                         } else {
                                             self.load_and_play_file(&files[0]);
-                                            let mut state = self.app_state.lock().unwrap();
+                                            let mut state = self
+                                                .app_state
+                                                .lock()
+                                                .unwrap_or_else(|e| e.into_inner());
                                             state.playlist = std::sync::Arc::new(files);
                                             state.playlist_index = 0;
                                         }
                                     }
                                 }
                                 EngineAction::SetAppendToPlaylist(val) => {
-                                    self.app_state.lock().unwrap().append_to_playlist = val;
+                                    self.app_state
+                                        .lock()
+                                        .unwrap_or_else(|e| e.into_inner())
+                                        .append_to_playlist = val;
                                 }
                                 EngineAction::SetPassthrough(val) => {
-                                    self.app_state.lock().unwrap().passthrough_enabled = val;
+                                    self.app_state
+                                        .lock()
+                                        .unwrap_or_else(|e| e.into_inner())
+                                        .passthrough_enabled = val;
                                 }
                                 EngineAction::SetSplitRatio(val) => {
-                                    self.app_state.lock().unwrap().panel_split_ratio = val;
+                                    self.app_state
+                                        .lock()
+                                        .unwrap_or_else(|e| e.into_inner())
+                                        .panel_split_ratio = val;
                                 }
                                 EngineAction::ScrubPreview(pct, delta) => {
-                                    let mut state = self.app_state.lock().unwrap();
+                                    let mut state =
+                                        self.app_state.lock().unwrap_or_else(|e| e.into_inner());
                                     let target = (state.duration_seconds * pct as f64)
                                         .clamp(0.0, state.duration_seconds);
                                     state.scrub_target_seconds = Some(target);
@@ -1028,11 +1061,13 @@ impl ApplicationHandler<AppCustomEvent> for AndroidRustTrackerApp {
                                     }
                                 }
                                 EngineAction::ScrubEnd => {
-                                    let mut state = self.app_state.lock().unwrap();
+                                    let mut state =
+                                        self.app_state.lock().unwrap_or_else(|e| e.into_inner());
                                     state.finish_touch_scrub();
                                 }
                                 EngineAction::Seek(pct) => {
-                                    let mut state = self.app_state.lock().unwrap();
+                                    let mut state =
+                                        self.app_state.lock().unwrap_or_else(|e| e.into_inner());
                                     let target = (pct as f64 * state.duration_seconds)
                                         .clamp(0.0, state.duration_seconds);
                                     state.seek_request = Some(target);
@@ -1048,7 +1083,8 @@ impl ApplicationHandler<AppCustomEvent> for AndroidRustTrackerApp {
                                         .set_force_stereo_downmix(force);
                                 }
                                 EngineAction::ToggleAudioTrackInMix(track_idx) => {
-                                    let mut state = self.app_state.lock().unwrap();
+                                    let mut state =
+                                        self.app_state.lock().unwrap_or_else(|e| e.into_inner());
                                     if state.audio_tracks.len() > 1
                                         && track_idx < state.audio_tracks.len()
                                     {
@@ -1101,7 +1137,8 @@ impl ApplicationHandler<AppCustomEvent> for AndroidRustTrackerApp {
                                     }
                                 }
                                 EngineAction::SetAudioTrackVolume(track_idx, volume) => {
-                                    let mut state = self.app_state.lock().unwrap();
+                                    let mut state =
+                                        self.app_state.lock().unwrap_or_else(|e| e.into_inner());
                                     if track_idx < state.audio_tracks.len() {
                                         if state.audio_track_volumes.len()
                                             != state.audio_tracks.len()
@@ -1129,7 +1166,8 @@ impl ApplicationHandler<AppCustomEvent> for AndroidRustTrackerApp {
                                     }
                                 }
                                 EngineAction::SetAudioMixTracks(tracks) => {
-                                    let mut state = self.app_state.lock().unwrap();
+                                    let mut state =
+                                        self.app_state.lock().unwrap_or_else(|e| e.into_inner());
                                     state.multi_track_mix_mode = tracks.len() > 1;
                                     state.active_audio_tracks =
                                         tracks.iter().map(|(idx, _)| *idx).collect();
@@ -1176,7 +1214,8 @@ impl ApplicationHandler<AppCustomEvent> for AndroidRustTrackerApp {
                                     state.audio_mix_request = Some(tracks);
                                 }
                                 EngineAction::VisPickerSelect(idx) => {
-                                    let mut state = self.app_state.lock().unwrap();
+                                    let mut state =
+                                        self.app_state.lock().unwrap_or_else(|e| e.into_inner());
                                     if idx < VISUALIZERS.len() {
                                         state.vis_user_overridden[idx] = true;
                                         state.current_visualizer_idx = idx;
@@ -1187,7 +1226,8 @@ impl ApplicationHandler<AppCustomEvent> for AndroidRustTrackerApp {
                                     }
                                 }
                                 EngineAction::ToggleVisPicker => {
-                                    let mut state = self.app_state.lock().unwrap();
+                                    let mut state =
+                                        self.app_state.lock().unwrap_or_else(|e| e.into_inner());
                                     state.show_vis_picker = !state.show_vis_picker;
                                     if state.show_vis_picker {
                                         state.vis_picker_cursor = state.current_visualizer_idx;
@@ -1195,29 +1235,36 @@ impl ApplicationHandler<AppCustomEvent> for AndroidRustTrackerApp {
                                     }
                                 }
                                 EngineAction::VisPickerToggleEnabled(idx) => {
-                                    let mut state = self.app_state.lock().unwrap();
+                                    let mut state =
+                                        self.app_state.lock().unwrap_or_else(|e| e.into_inner());
                                     if idx != 0 && idx < state.vis_enabled.len() {
                                         state.vis_enabled[idx] = !state.vis_enabled[idx];
                                         state.vis_user_overridden[idx] = true;
                                     }
                                 }
                                 EngineAction::VisPickerSetCursor(idx) => {
-                                    self.app_state.lock().unwrap().vis_picker_cursor = idx;
+                                    self.app_state
+                                        .lock()
+                                        .unwrap_or_else(|e| e.into_inner())
+                                        .vis_picker_cursor = idx;
                                 }
                                 EngineAction::VisPickerEnableAll => {
-                                    let mut state = self.app_state.lock().unwrap();
+                                    let mut state =
+                                        self.app_state.lock().unwrap_or_else(|e| e.into_inner());
                                     state.vis_enabled.fill(true);
                                     state.vis_user_overridden.fill(true);
                                 }
                                 EngineAction::VisPickerEnableNone => {
-                                    let mut state = self.app_state.lock().unwrap();
+                                    let mut state =
+                                        self.app_state.lock().unwrap_or_else(|e| e.into_inner());
                                     for (i, enabled) in state.vis_enabled.iter_mut().enumerate() {
                                         *enabled = i == 0;
                                     }
                                 }
                                 EngineAction::OpenUrlDialog => {
                                     self.touch_controller.reset();
-                                    let mut state = self.app_state.lock().unwrap();
+                                    let mut state =
+                                        self.app_state.lock().unwrap_or_else(|e| e.into_inner());
                                     state.set_audio_devices(
                                         Vec::new(),
                                         crate::audio::get_available_audio_devices(true),
@@ -1227,18 +1274,28 @@ impl ApplicationHandler<AppCustomEvent> for AndroidRustTrackerApp {
                                     win.set_ime_allowed(true);
                                 }
                                 EngineAction::ClearFocusUrlInput => {
-                                    self.app_state.lock().unwrap().focus_url_input = false;
+                                    self.app_state
+                                        .lock()
+                                        .unwrap_or_else(|e| e.into_inner())
+                                        .focus_url_input = false;
                                 }
                                 EngineAction::CloseUrlDialog => {
                                     self.touch_controller.reset();
-                                    self.app_state.lock().unwrap().is_url_dialog_open = false;
+                                    self.app_state
+                                        .lock()
+                                        .unwrap_or_else(|e| e.into_inner())
+                                        .is_url_dialog_open = false;
                                     win.set_ime_allowed(false);
                                 }
                                 EngineAction::SetUrlInput(url) => {
-                                    self.app_state.lock().unwrap().url_input_text = url;
+                                    self.app_state
+                                        .lock()
+                                        .unwrap_or_else(|e| e.into_inner())
+                                        .url_input_text = url;
                                 }
                                 EngineAction::EditUrl(url) => {
-                                    let mut state = self.app_state.lock().unwrap();
+                                    let mut state =
+                                        self.app_state.lock().unwrap_or_else(|e| e.into_inner());
                                     state.url_input_text = url;
                                     state.focus_url_input = true;
                                     win.set_ime_allowed(true);
@@ -1248,7 +1305,10 @@ impl ApplicationHandler<AppCustomEvent> for AndroidRustTrackerApp {
                                     let mic_uri = crate::state::mic_uri_for_device(&device_name);
                                     win.set_ime_allowed(false);
                                     {
-                                        let mut state = self.app_state.lock().unwrap();
+                                        let mut state = self
+                                            .app_state
+                                            .lock()
+                                            .unwrap_or_else(|e| e.into_inner());
                                         state.is_url_dialog_open = false;
                                         state.set_mic_input_mode(true, Some(device_name.clone()));
                                         state.osd_text =
@@ -1270,7 +1330,10 @@ impl ApplicationHandler<AppCustomEvent> for AndroidRustTrackerApp {
                                                 .to_string();
                                         let mic_uri = crate::state::mic_uri_for_device(&dev_name);
                                         {
-                                            let mut state = self.app_state.lock().unwrap();
+                                            let mut state = self
+                                                .app_state
+                                                .lock()
+                                                .unwrap_or_else(|e| e.into_inner());
                                             state.is_url_dialog_open = false;
                                             state.url_input_text.clear();
                                             state.set_mic_input_mode(true, Some(dev_name.clone()));
@@ -1286,7 +1349,10 @@ impl ApplicationHandler<AppCustomEvent> for AndroidRustTrackerApp {
                                             final_url = format!("https://{}", final_url);
                                         }
                                         {
-                                            let mut state = self.app_state.lock().unwrap();
+                                            let mut state = self
+                                                .app_state
+                                                .lock()
+                                                .unwrap_or_else(|e| e.into_inner());
                                             state.set_mic_input_mode(false, None);
                                             state.is_url_dialog_open = false;
                                             state.url_input_text.clear();
@@ -1321,7 +1387,10 @@ impl ApplicationHandler<AppCustomEvent> for AndroidRustTrackerApp {
                                 }
                                 EngineAction::SetAudioDevice(dev) => {
                                     let is_mic = {
-                                        let mut state = self.app_state.lock().unwrap();
+                                        let mut state = self
+                                            .app_state
+                                            .lock()
+                                            .unwrap_or_else(|e| e.into_inner());
                                         state.selected_audio_device = Some(dev.clone());
                                         if !state.is_mic_input {
                                             state.audio_device_change_request = Some(dev.clone());
@@ -1338,19 +1407,32 @@ impl ApplicationHandler<AppCustomEvent> for AndroidRustTrackerApp {
                                     }
                                 }
                                 EngineAction::ToggleSurroundUpmix(val) => {
-                                    self.app_state.lock().unwrap().set_surround_upmix(val);
+                                    self.app_state
+                                        .lock()
+                                        .unwrap_or_else(|e| e.into_inner())
+                                        .set_surround_upmix(val);
                                 }
                                 EngineAction::ToggleMpeghBitstream(val) => {
-                                    self.app_state.lock().unwrap().set_mpegh_bitstream(val);
+                                    self.app_state
+                                        .lock()
+                                        .unwrap_or_else(|e| e.into_inner())
+                                        .set_mpegh_bitstream(val);
                                 }
                                 EngineAction::SetSurroundUpmix(cfg) => {
-                                    self.app_state.lock().unwrap().surround_upmix = cfg;
+                                    self.app_state
+                                        .lock()
+                                        .unwrap_or_else(|e| e.into_inner())
+                                        .surround_upmix = cfg;
                                 }
                                 EngineAction::SetShowSurroundEq(val) => {
-                                    self.app_state.lock().unwrap().set_show_surround_eq(val);
+                                    self.app_state
+                                        .lock()
+                                        .unwrap_or_else(|e| e.into_inner())
+                                        .set_show_surround_eq(val);
                                 }
                                 EngineAction::ToggleRoomVolumeSmoke => {
-                                    let mut state = self.app_state.lock().unwrap();
+                                    let mut state =
+                                        self.app_state.lock().unwrap_or_else(|e| e.into_inner());
                                     state.room_volume_smoke = !state.room_volume_smoke;
                                     state.osd_text = Some(if state.room_volume_smoke {
                                         "💨 Smoke Volume: ON".to_string()
@@ -1362,7 +1444,10 @@ impl ApplicationHandler<AppCustomEvent> for AndroidRustTrackerApp {
                                 EngineAction::None | EngineAction::Quit => {}
                             }
                         }
-                        self.app_state.lock().unwrap().sync_rt_control();
+                        self.app_state
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .sync_rt_control();
                     }
                     Err(wgpu::SurfaceStatus::Lost | wgpu::SurfaceStatus::Outdated) => {
                         eprintln!("[RustTracker] Surface lost or outdated, resizing...");
@@ -1411,7 +1496,7 @@ impl AndroidRustTrackerApp {
         scale_factor: f32,
         last_touch_scrub_seek: &mut Instant,
     ) -> Option<EngineAction> {
-        let mut state = app_state.lock().unwrap();
+        let mut state = app_state.lock().unwrap_or_else(|e| e.into_inner());
         let sf = scale_factor.max(1.0);
         let res = match gesture {
             // Top pane swipe in portrait: cycle HUD tabs (Channels -> Heatmap/Lyrics -> Info -> Video)
@@ -1683,7 +1768,7 @@ impl AndroidRustTrackerApp {
         log_android(3, &format!("Loading and playing file: {}", path));
         let is_mic = crate::state::is_mic_uri(path);
         if is_mic && !ensure_android_record_audio_permission(&self.android_app, path) {
-            let mut state = self.app_state.lock().unwrap();
+            let mut state = self.app_state.lock().unwrap_or_else(|e| e.into_inner());
             let preferred_dev = crate::state::device_from_mic_uri(path).map(|s| s.to_string());
             state.set_mic_input_mode(true, preferred_dev);
             state.file_transfer = None;
@@ -1694,7 +1779,7 @@ impl AndroidRustTrackerApp {
 
         self.active_stream = None;
         {
-            let mut state = self.app_state.lock().unwrap();
+            let mut state = self.app_state.lock().unwrap_or_else(|e| e.into_inner());
             state.has_video_stream = false;
             state.video_frame_rx = None;
             state.free_video_frame_tx = None;
@@ -1722,7 +1807,7 @@ impl AndroidRustTrackerApp {
         }
 
         {
-            let mut state = self.app_state.lock().unwrap();
+            let mut state = self.app_state.lock().unwrap_or_else(|e| e.into_inner());
             let preferred_dev = crate::state::device_from_mic_uri(path).map(|s| s.to_string());
             state.set_mic_input_mode(is_mic, preferred_dev);
         }
@@ -1737,7 +1822,7 @@ impl AndroidRustTrackerApp {
                     "[RustTracker] Successfully started audio thread for {}",
                     path
                 );
-                let mut state = self.app_state.lock().unwrap();
+                let mut state = self.app_state.lock().unwrap_or_else(|e| e.into_inner());
                 state.file_transfer = None;
                 state.file_loaded = true;
                 state.is_paused = false;
@@ -1806,7 +1891,7 @@ impl AndroidRustTrackerApp {
             Err(e) => {
                 log_android(6, &format!("Failed to start audio thread: {:?}", e));
                 eprintln!("[RustTracker] Failed to start audio thread: {:?}", e);
-                let mut state = self.app_state.lock().unwrap();
+                let mut state = self.app_state.lock().unwrap_or_else(|e| e.into_inner());
                 state.file_transfer = None;
                 state.osd_text = Some("Load Failed".to_string());
                 state.osd_timer = 3.0;
@@ -1898,10 +1983,13 @@ fn android_main(app: AndroidApp) {
         .unwrap() = Some(proxy);
 
     let app_state = Arc::new(Mutex::new(AppState::new("RustTracker Mobile".to_string())));
-    app_state.lock().unwrap().set_audio_devices(
-        crate::audio::get_available_audio_devices(false),
-        crate::audio::get_available_audio_devices(true),
-    );
+    app_state
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .set_audio_devices(
+            crate::audio::get_available_audio_devices(false),
+            crate::audio::get_available_audio_devices(true),
+        );
     let _ = GLOBAL_APP_STATE.set(Arc::clone(&app_state));
     let egui_ctx = create_egui_context();
 

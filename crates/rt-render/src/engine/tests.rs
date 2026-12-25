@@ -2273,8 +2273,19 @@ fn test_phase3_video_two_plane_border_blur_and_indirect_draws() {
     );
 
     // 2. Verify Visualizer 23 uses draw_indexed_indirect (no unconditional 0..65536 splash draw)
-    let prod_code = std::fs::read_to_string(workspace_path("crates/rt-render/src/engine/mod.rs"))
-        .expect("engine/mod.rs must exist");
+    let mut prod_code = String::new();
+    for rel in [
+        "crates/rt-render/src/engine/mod.rs",
+        "crates/rt-render/src/engine/pipelines.rs",
+        "crates/rt-render/src/engine/update.rs",
+        "crates/rt-render/src/engine/render.rs",
+    ] {
+        prod_code.push_str(
+            &std::fs::read_to_string(workspace_path(rel))
+                .unwrap_or_else(|e| panic!("{rel} must exist: {e}")),
+        );
+        prod_code.push('\n');
+    }
     assert!(
         !prod_code.contains("draw_indexed(0..6, 0, 0..65536)"),
         "Visualizer 23 must not unconditionally draw 65,536 splash instances"

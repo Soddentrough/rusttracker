@@ -1210,11 +1210,12 @@ async fn run_flip_lyrics_animation() {
 
     // Camera uniforms
     let aspect = width as f32 / height as f32;
-    let proj = glam::Mat4::perspective_rh(50.0f32.to_radians(), aspect, 0.1, 100.0);
+    let proj =
+        glam::camera::rh::proj::directx::perspective(50.0f32.to_radians(), aspect, 0.1, 100.0);
     let lyrics_scale = (2.2 / aspect).max(1.0);
     let eye_y = 0.45 + 0.95 * lyrics_scale;
     let eye_z = 4.2 * lyrics_scale;
-    let view = glam::Mat4::look_at_rh(
+    let view = glam::camera::rh::view::look_at_mat4(
         glam::Vec3::new(0.0, eye_y, eye_z),
         glam::Vec3::new(0.0, 0.45, 0.0),
         glam::Vec3::new(0.0, 1.0, 0.0),
@@ -2846,8 +2847,8 @@ fn test_vis_spectrum_canyon_snapshot(variant: u32, variant_name: &str) {
         }],
     });
     let fov_y = 48.0_f32.to_radians();
-    let proj = glam::Mat4::perspective_rh_gl(fov_y, aspect, 0.1, 1000.0);
-    let view = glam::Mat4::look_at_rh(
+    let proj = glam::camera::rh::proj::opengl::perspective(fov_y, aspect, 0.1, 1000.0);
+    let view = glam::camera::rh::view::look_at_mat4(
         glam::Vec3::new(0.0, 0.0, -6.5),
         glam::Vec3::new(0.0, 0.0, 20.0),
         glam::Vec3::new(0.0, 1.0, 0.0),
