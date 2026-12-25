@@ -1,6 +1,6 @@
 [package]
 name = "rusttracker"
-version = "0.11.0"
+version = "0.12.0"
 edition = "2024"
 authors = ["Soddentrough"]
 default-run = "rusttracker"
@@ -69,6 +69,27 @@ members = [
 ]
 resolver = "3"
 
+[workspace.dependencies]
+anyhow = "1.0.102"
+bytemuck = { version = "1.25.0", features = ["derive"] }
+crossbeam-channel = "0.5.15"
+crossterm = "0.29.0"
+directories = "6.0.0"
+egui = "0.37.0"
+egui-file-dialog = "0.16.0"
+egui-wgpu = "0.37.0"
+egui-winit = "0.37.0"
+ffmpeg-next = { version = "9.1.0", default-features = false, features = ["codec", "format", "software-resampling", "software-scaling"] }
+glam = "0.32.1"
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg"] }
+naga = { version = "30.0.2", features = ["wgsl-in"] }
+pollster = "0.4.0"
+ratatui = "0.30.2"
+symphonia = { version = "0.6.1", default-features = false }
+ttf-parser = "0.25"
+wgpu = "30.0.2"
+winit = "0.30.13"
+
 [features]
 default = ["mpegh"]
 mpegh = ["rt-audio/mpegh", "rt-decode/mpegh"]
@@ -78,38 +99,38 @@ rt-core = { path = "crates/rt-core" }
 rt-decode = { path = "crates/rt-decode", default-features = false }
 rt-audio = { path = "crates/rt-audio", default-features = false }
 rt-render = { path = "crates/rt-render" }
-anyhow = "1.0.102"
+anyhow.workspace = true
 clap = { version = "4.6.1", features = ["derive"] }
-crossbeam-channel = "0.5.15"
-directories = "6.0.0"
-egui = "0.37.0"
-egui-file-dialog = "0.16.0"
-egui-winit = "0.37.0"
+crossbeam-channel.workspace = true
+directories.workspace = true
+egui.workspace = true
+egui-file-dialog.workspace = true
+egui-winit.workspace = true
 env_logger = "0.11.10"
 gilrs = "0.11.2"
-image = { version = "0.25.10", default-features = false, features = ["png", "jpeg"] }
-pollster = "0.4.0"
-wgpu = "30.0.2"
-winit = "0.30.13"
+image.workspace = true
+pollster.workspace = true
+wgpu.workspace = true
+winit.workspace = true
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
 rt-tui = { path = "crates/rt-tui" }
-crossterm = "0.29.0"
-ratatui = "0.30.2"
+crossterm.workspace = true
+ratatui.workspace = true
 rfd = "0.17.2"
 keepawake = "0.6.0"
 
 [target.'cfg(not(target_os = "android"))'.dev-dependencies]
-ffmpeg-next = { version = "9.1.0", default-features = false, features = ["codec", "format", "software-resampling", "software-scaling"] }
+ffmpeg-next.workspace = true
 
 [target.'cfg(target_os = "android")'.dependencies]
 android-activity = { version = "0.6", features = ["game-activity"] }
-winit = { version = "0.30.13", features = ["android-game-activity"] }
+winit = { workspace = true, features = ["android-game-activity"] }
 jni = "0.21.1"
 
 [dev-dependencies]
-bytemuck = { version = "1.25.0", features = ["derive"] }
-glam = "0.32.1"
+bytemuck.workspace = true
+glam.workspace = true
 
 [build-dependencies]
 winres = "0.1.12"

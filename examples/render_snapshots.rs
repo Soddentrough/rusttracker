@@ -80,7 +80,7 @@ fn main() {
 fn test_render_retro_fire_snapshot() {
     const W: usize = 320;
     const H: usize = 180;
-    let mut cells = [0u8; W * H];
+    let mut cells: Box<[u8; W * H]> = vec![0u8; W * H].into_boxed_slice().try_into().unwrap();
     let mut rng = 0x98765432u32;
 
     let mut state = state::AppState::new("Test App".to_string());

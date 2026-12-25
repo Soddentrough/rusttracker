@@ -1131,7 +1131,7 @@ impl Read for IsoVirtualStream {
         if need_reopen {
             let mut f = File::open(&ext.file_path)?;
             f.seek(SeekFrom::Start(target_phys))?;
-            self.active_file = Some((ext.file_path.clone(), f, target_phys));
+            self.active_file = Some((ext.file_path, f, target_phys));
         }
 
         let Some((_, file, cur_phys)) = self.active_file.as_mut() else {
@@ -1568,8 +1568,7 @@ mod tests {
         assert_eq!(resolved.time_to_logical_byte(2795.0, 5595.0), 4096);
 
         // Verify IsoVirtualStream reads seamlessly across VTS_01_1.VOB and VTS_01_2.VOB
-        let mut vs =
-            IsoVirtualStream::new(resolved.extents.clone()).expect("IsoVirtualStream::new");
+        let mut vs = IsoVirtualStream::new(resolved.extents).expect("IsoVirtualStream::new");
         let mut all_read = Vec::new();
         vs.read_to_end(&mut all_read).expect("read_to_end");
         assert_eq!(all_read.len(), 8192);
@@ -1735,7 +1734,7 @@ mod tests {
             IsoExtent {
                 logical_start: 0,
                 byte_len: 5,
-                file_path: p1.clone(),
+                file_path: p1,
                 physical_offset: 5, // "BBBBB"
             },
             IsoExtent {

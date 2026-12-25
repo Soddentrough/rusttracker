@@ -462,6 +462,7 @@ pub(in crate::audio) fn spawn_dsp_thread_with_recycle(
     std::thread::spawn(move || {
         let mut binned_data = vec![0.0; 1024];
         let mut gpu_spectrum = vec![0.0f32; 32 * 1024 * 2];
+        let mut prev_gpu_channels: usize = 0;
 
         // Pre-compute Hann window coefficients
         let hann_window: Vec<f32> = (0..window_size)
@@ -569,20 +570,46 @@ pub(in crate::audio) fn spawn_dsp_thread_with_recycle(
             } else {
                 let fft_start = Instant::now();
 
+                // Single-pass Hann window + zero-phase `fftshift` rotation (swaps halves directly
+                // into `real_input` without a second full-buffer `rotate_left` pass).
+                let half = window_size / 2;
+                let apply_hann_fftshift = |dst: &mut [f32], src: &[f32]| {
+                    let valid = src.len().min(window_size);
+                    let first_valid = valid.min(half);
+                    for ((out, &sample), &hann) in dst[half..half + first_valid]
+                        .iter_mut()
+                        .zip(&src[..first_valid])
+                        .zip(&hann_window[..first_valid])
+                    {
+                        *out = sample * hann;
+                    }
+                    dst[half + first_valid..window_size].fill(0.0);
+
+                    let second_valid = valid.saturating_sub(half);
+                    for ((out, &sample), &hann) in dst[..second_valid]
+                        .iter_mut()
+                        .zip(&src[half..half + second_valid])
+                        .zip(&hann_window[half..half + second_valid])
+                    {
+                        *out = sample * hann;
+                    }
+                    dst[second_valid..half].fill(0.0);
+                };
+
                 // 1. Apply Hann window with zero-phase `fftshift` rotation for mono channel
-                for i in 0..window_size {
-                    let sample = *msg.audio_data.get(i).unwrap_or(&0.0);
-                    real_input[i] = sample * hann_window[i];
-                }
-                real_input.rotate_left(window_size / 2);
+                apply_hann_fftshift(&mut real_input, &msg.audio_data);
 
                 // Run real-to-complex FFT
                 let _ =
                     r2c.process_with_scratch(&mut real_input, &mut spectrum_buf, &mut scratch_buf);
 
                 // Compute magnitudes (positive frequencies 0..=nyquist inclusive)
-                for i in 0..=nyquist {
-                    magnitudes[i] = spectrum_buf[i].norm() * norm_factor;
+                for (mag, &bin_val) in magnitudes
+                    .iter_mut()
+                    .zip(spectrum_buf.iter())
+                    .take(nyquist + 1)
+                {
+                    *mag = bin_val.norm() * norm_factor;
                 }
 
                 // Logarithmic binning into 1024 display bins (mono) using precomputed ranges
@@ -602,36 +629,17 @@ pub(in crate::audio) fn spawn_dsp_thread_with_recycle(
 
                 // 2. Process multi-channel FFT ONLY when active visualizer requires GPU spectrum (ID 6 or requires_resynth)
                 if need_gpu_spectrum {
-                    gpu_spectrum.fill(0.0);
-                    if num_channels > 0 {
-                        for (c, channel_data) in
-                            msg.channel_audio_data.iter().enumerate().take(num_channels)
-                        {
-                            let valid = channel_data.len().min(window_size);
-                            for ((dst, &sample), &hann) in real_input[..valid]
-                                .iter_mut()
-                                .zip(&channel_data[..valid])
-                                .zip(&hann_window[..valid])
-                            {
-                                *dst = sample * hann;
-                            }
-                            real_input[valid..window_size].fill(0.0);
-                            real_input.rotate_left(window_size / 2);
-                            let _ = r2c.process_with_scratch(
-                                &mut real_input,
-                                &mut spectrum_buf,
-                                &mut scratch_buf,
-                            );
-
+                    let write_gpu_channel =
+                        |out_slice: &mut [f32], spec: &[realfft::num_complex::Complex<f32>]| {
                             for (i, (mapping, range)) in log_bin_mappings
                                 .iter()
                                 .zip(mono_bin_ranges.iter())
                                 .enumerate()
                             {
                                 let (re, im) = if range.use_range && range.start < range.safe_end {
-                                    let mut best = spectrum_buf[range.start];
+                                    let mut best = spec[range.start];
                                     let mut best_norm_sq = best.norm_sqr();
-                                    for &val in &spectrum_buf[range.start + 1..range.safe_end] {
+                                    for &val in &spec[range.start + 1..range.safe_end] {
                                         let nsq = val.norm_sqr();
                                         if nsq > best_norm_sq {
                                             best_norm_sq = nsq;
@@ -640,57 +648,45 @@ pub(in crate::audio) fn spawn_dsp_thread_with_recycle(
                                     }
                                     (best.re, best.im)
                                 } else {
-                                    let c0 = spectrum_buf[mapping.i0];
-                                    let c1 = spectrum_buf[mapping.i1];
+                                    let c0 = spec[mapping.i0];
+                                    let c1 = spec[mapping.i1];
                                     (
                                         c0.re * (1.0 - mapping.frac) + c1.re * mapping.frac,
                                         c0.im * (1.0 - mapping.frac) + c1.im * mapping.frac,
                                     )
                                 };
 
-                                let norm_re = re * norm_factor;
-                                let norm_im = im * norm_factor;
-
-                                let out_idx = c * 1024 * 2 + i * 2;
-                                gpu_spectrum[out_idx] = norm_re;
-                                gpu_spectrum[out_idx + 1] = norm_im;
+                                let out_idx = i * 2;
+                                out_slice[out_idx] = re * norm_factor;
+                                out_slice[out_idx + 1] = im * norm_factor;
                             }
+                        };
+
+                    let active_ch = if num_channels > 0 { num_channels } else { 1 };
+                    if active_ch < prev_gpu_channels {
+                        gpu_spectrum[active_ch * 1024 * 2..prev_gpu_channels * 1024 * 2].fill(0.0);
+                    }
+                    if num_channels > 0 {
+                        for (c, channel_data) in
+                            msg.channel_audio_data.iter().enumerate().take(num_channels)
+                        {
+                            apply_hann_fftshift(&mut real_input, channel_data);
+                            let _ = r2c.process_with_scratch(
+                                &mut real_input,
+                                &mut spectrum_buf,
+                                &mut scratch_buf,
+                            );
+                            let ch_start = c * 1024 * 2;
+                            write_gpu_channel(
+                                &mut gpu_spectrum[ch_start..ch_start + 1024 * 2],
+                                &spectrum_buf,
+                            );
                         }
                     } else {
                         // Fallback to mono channel FFT mapped to channel 0
-                        for (i, (mapping, range)) in log_bin_mappings
-                            .iter()
-                            .zip(mono_bin_ranges.iter())
-                            .enumerate()
-                        {
-                            let (re, im) = if range.use_range && range.start < range.safe_end {
-                                let mut best = spectrum_buf[range.start];
-                                let mut best_norm_sq = best.norm_sqr();
-                                for &val in &spectrum_buf[range.start + 1..range.safe_end] {
-                                    let nsq = val.norm_sqr();
-                                    if nsq > best_norm_sq {
-                                        best_norm_sq = nsq;
-                                        best = val;
-                                    }
-                                }
-                                (best.re, best.im)
-                            } else {
-                                let c0 = spectrum_buf[mapping.i0];
-                                let c1 = spectrum_buf[mapping.i1];
-                                (
-                                    c0.re * (1.0 - mapping.frac) + c1.re * mapping.frac,
-                                    c0.im * (1.0 - mapping.frac) + c1.im * mapping.frac,
-                                )
-                            };
-
-                            let norm_re = re * norm_factor;
-                            let norm_im = im * norm_factor;
-
-                            let out_idx = i * 2;
-                            gpu_spectrum[out_idx] = norm_re;
-                            gpu_spectrum[out_idx + 1] = norm_im;
-                        }
+                        write_gpu_channel(&mut gpu_spectrum[..1024 * 2], &spectrum_buf);
                     }
+                    prev_gpu_channels = active_ch;
                 }
 
                 fft_start.elapsed().as_secs_f32() * 1_000_000.0

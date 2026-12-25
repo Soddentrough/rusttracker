@@ -715,7 +715,7 @@ fn test_retro_fire_audio_reactivity() {
 
     const W: usize = 320;
     const H: usize = 180;
-    let mut cells = [0u8; W * H];
+    let mut cells: Box<[u8; W * H]> = vec![0u8; W * H].into_boxed_slice().try_into().unwrap();
     let mut rng = 0x12345678u32;
 
     // 1. In silence / quiet passages: hearth is low embers (< 18), flames stay in bottom region
@@ -826,11 +826,12 @@ fn test_retro_fire_audio_reactivity() {
     for _ in 0..60 {
         VulkanEngine::update_retro_fire_grid(&mut cells, &mut rng, 1.0, &state);
     }
+    let cells_ref: &[u8] = &cells[..];
     let left_heavy_l: u32 = (0..H)
-        .flat_map(|y| (0..160).map(move |x| cells[y * W + x] as u32))
+        .flat_map(|y| (0..160).map(move |x| cells_ref[y * W + x] as u32))
         .sum();
     let left_heavy_r: u32 = (0..H)
-        .flat_map(|y| (160..320).map(move |x| cells[y * W + x] as u32))
+        .flat_map(|y| (160..320).map(move |x| cells_ref[y * W + x] as u32))
         .sum();
     assert!(
         left_heavy_l > left_heavy_r,
@@ -1992,7 +1993,7 @@ fn test_open_stream_device_dialog_and_mic_input_mode_transitions() {
     assert_eq!(state.available_audio_devices, state.available_input_devices);
 
     state.file_loaded = true;
-    state.playlist = std::sync::Arc::new(vec![uri.clone()]);
+    state.playlist = std::sync::Arc::new(vec![uri]);
     state.song_title = "Microphone Input".to_string();
     assert!(
         !state.has_active_playback(),

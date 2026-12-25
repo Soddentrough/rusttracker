@@ -3247,7 +3247,10 @@ impl VulkanEngine {
             firesim_project_pipeline,
             firesim_advect_dye_pipeline,
             firesim_particles_pipeline,
-            retro_fire_cells: Box::new([0u8; 320 * 180]),
+            retro_fire_cells: vec![0u8; 320 * 180]
+                .into_boxed_slice()
+                .try_into()
+                .expect("retro_fire_cells fixed size"),
             retro_fire_upload: vec![0.0f32; 1024 * 576],
             retro_fire_rng: 0x12345678,
             retro_fire_accum: 0.0,
@@ -5428,6 +5431,7 @@ impl VulkanEngine {
 
         let mut video_info_str = None;
         if let Some(vs) = &self.video_state {
+            use std::fmt::Write as _;
             let cs = match vs.color_space {
                 9 | 10 => "HDR BT.2020",
                 5 | 6 => "SD BT.601",
@@ -5443,24 +5447,20 @@ impl VulkanEngine {
                 (vs.width, vs.height)
             };
             let disp_bits = if vs.bit_depth == 16 { 10 } else { vs.bit_depth };
-            let fps_suffix = if state.stats.video_fps > 0.0 {
+            let mut info = String::with_capacity(64);
+            let _ = write!(info, "{}x{}", disp_w, disp_h);
+            if state.stats.video_fps > 0.0 {
                 if (state.stats.video_fps - state.stats.video_fps.round()).abs() < 0.05 {
-                    format!(" @ {:.0} fps", state.stats.video_fps.round())
+                    let _ = write!(info, " @ {:.0} fps", state.stats.video_fps.round());
                 } else {
-                    format!(" @ {:.2} fps", state.stats.video_fps)
+                    let _ = write!(info, " @ {:.2} fps", state.stats.video_fps);
                 }
-            } else {
-                String::new()
-            };
-            let hw_suffix = if !state.stats.video_hw_decoder.is_empty() {
-                format!(" | {}", state.stats.video_hw_decoder)
-            } else {
-                String::new()
-            };
-            video_info_str = Some(format!(
-                "{}x{}{} | {} {}-bit {}{}",
-                disp_w, disp_h, fps_suffix, cs, disp_bits, cr, hw_suffix
-            ));
+            }
+            let _ = write!(info, " | {} {}-bit {}", cs, disp_bits, cr);
+            if !state.stats.video_hw_decoder.is_empty() {
+                let _ = write!(info, " | {}", state.stats.video_hw_decoder);
+            }
+            video_info_str = Some(info);
         }
 
         let mut full_output = egui_ctx.run_ui(raw_input, |ctx| {
@@ -5561,10 +5561,11 @@ impl VulkanEngine {
             wgpu::CurrentSurfaceTexture::Timeout => return Err(wgpu::SurfaceStatus::Timeout),
             _ => return Err(wgpu::SurfaceStatus::Lost),
         };
+        static BENCH_FRAMES_ENV_SET: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         if cfg!(windows)
             && is_vsync_present_mode(self.config.present_mode)
             && crate::state::BENCH_FRAMES_OVERRIDE.load(Ordering::Relaxed) == 0
-            && std::env::var_os("BENCH_FRAMES").is_none()
+            && !*BENCH_FRAMES_ENV_SET.get_or_init(|| std::env::var_os("BENCH_FRAMES").is_some())
         {
             // In windowed mode over a lower-FPS VRR game, DWM FLIP_DISCARD can occasionally
             // recycle a queued backbuffer early and signal the waitable swapchain semaphore

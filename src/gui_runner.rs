@@ -3309,7 +3309,7 @@ pub(crate) async fn run_gui(
                                             state.osd_timer = 3.0;
                                         }
                                         EngineAction::LoadUrl(url) => {
-                                            let mut final_url = url.clone();
+                                            let mut final_url = url;
                                             if crate::state::is_mic_uri(&final_url) {
                                                 let dev_name = crate::state::device_from_mic_uri(
                                                     &final_url,
@@ -3366,7 +3366,7 @@ pub(crate) async fn run_gui(
                                                     state.url_history.push(item);
                                                 } else {
                                                     state.url_history.push((
-                                                        final_url.clone(),
+                                                        final_url,
                                                         "Network Stream".to_string(),
                                                     ));
                                                 }

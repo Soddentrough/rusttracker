@@ -1329,9 +1329,9 @@ pub(in crate::audio) fn spawn_media_decoder_threads(
         }
     }
 
-    let state_for_decoder = shared_state.clone();
-    let video_rx_for_decoder = video_packet_rx.clone();
-    let stop_token_decoder = stop_token.clone();
+    let state_for_decoder = shared_state;
+    let video_rx_for_decoder = video_packet_rx;
+    let stop_token_decoder = stop_token;
 
     std::thread::spawn(move || {
         let mut just_seeked = false;
@@ -1406,7 +1406,7 @@ pub(in crate::audio) fn spawn_media_decoder_threads(
                             state.song_title = title_part.to_string();
                         }
                     } else if state.artist != current_artist {
-                        state.artist = current_artist.clone();
+                        state.artist = current_artist;
                     }
                 }
                 state.stats.decode_us = state.stats.decode_us * 0.9 + decode_elapsed * 0.1;

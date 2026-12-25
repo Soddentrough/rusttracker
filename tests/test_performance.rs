@@ -9994,7 +9994,8 @@ fn test_fluid_enhancements_ab_capture() {
         // 9. Retro Fire (ID 5) — CPU DOOM grid + vis_flame.wgsl
         // ------------------------------------------------------------------
         {
-            let mut cells = [0u8; 320 * 180];
+            let mut cells: Box<[u8; 320 * 180]> =
+                vec![0u8; 320 * 180].into_boxed_slice().try_into().unwrap();
             let mut rng = 0xCAFE_BABEu32;
             let mut upload = vec![0.0_f32; 1024 * 576];
             for f in 0..total_frames {

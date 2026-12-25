@@ -562,7 +562,7 @@ pub fn start_bitstream_thread(
 
             if Some(stream.index()) == video_stream_index {
                 if let Some(ref v_tx) = video_packet_tx {
-                    let _ = v_tx.try_send((current_seek_epoch, packet.clone()));
+                    let _ = v_tx.try_send((current_seek_epoch, packet));
                 }
                 continue 'stream_loop;
             }

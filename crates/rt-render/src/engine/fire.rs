@@ -323,15 +323,25 @@ impl VulkanEngine {
             p
         };
 
+        let mut prev_sy: Option<(usize, usize)> = None;
         for py in 0..576 {
             let sy = (py * 180) / 576;
             let row_offset = py * 1024;
-            let sim_offset = sy * 320;
-            for px in 0..1024 {
-                let sx = (px * 320) / 1024;
-                let heat_idx = self.retro_fire_cells[sim_offset + sx] as usize;
-                self.retro_fire_upload[row_offset + px] = PAL_FLOAT[heat_idx.min(36)];
+            if let Some((last_sy, last_row_offset)) = prev_sy
+                && last_sy == sy
+            {
+                self.retro_fire_upload
+                    .copy_within(last_row_offset..last_row_offset + 1024, row_offset);
+                continue;
             }
+            let src_row = &self.retro_fire_cells[sy * 320..(sy + 1) * 320];
+            let dst_row = &mut self.retro_fire_upload[row_offset..row_offset + 1024];
+            for (px, dst) in dst_row.iter_mut().enumerate() {
+                let sx = (px * 5) >> 4;
+                let heat_idx = src_row[sx] as usize;
+                *dst = PAL_FLOAT[heat_idx.min(36)];
+            }
+            prev_sy = Some((sy, row_offset));
         }
 
         self.queue.write_texture(

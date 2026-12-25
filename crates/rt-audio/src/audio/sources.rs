@@ -2845,7 +2845,7 @@ impl FfmpegSource {
                     let s_idx = stream.index();
                     if Some(s_idx) == self.video_stream_index {
                         if let Some(tx) = &self.video_tx {
-                            let mut v_pkt = packet.clone();
+                            let mut v_pkt = packet;
                             if self.iso_media.is_some()
                                 && let Some(tb) = self.video_time_base
                             {
@@ -3710,7 +3710,7 @@ impl AudioSource for VideoOnlySource {
                             self.last_video_pts += 1.0 / 30.0;
                         }
                         if let Some(tx) = &self.video_tx {
-                            let _ = tx.try_send((self.video_epoch, packet.clone()));
+                            let _ = tx.try_send((self.video_epoch, packet));
                         }
                         packets_read += 1;
                     }
@@ -4068,7 +4068,7 @@ fn try_ffmpeg(file_path: &str, is_network: bool) -> Result<Box<dyn AudioSource>>
             let mut track_br = probe_stream_bitrate_kbps(&stream);
             let mut dec_profile = unsafe { (*p.as_ptr()).profile };
             let (channels, rate) = if let Ok(ctx) =
-                ffmpeg_next::codec::context::Context::from_parameters(p.clone())
+                ffmpeg_next::codec::context::Context::from_parameters(p)
                 && let Ok(dec) = ctx.decoder().audio()
             {
                 if track_br.is_none() && dec.bit_rate() > 0 {
@@ -5118,7 +5118,7 @@ pub fn load_audio_source(file_path: &str) -> Result<Box<dyn AudioSource>> {
             vstream,
             probe_ext,
             &display_ext,
-            video_info.clone(),
+            video_info,
             Some(file_path),
         ) {
             Ok(source) => return Ok(source),
@@ -5127,7 +5127,7 @@ pub fn load_audio_source(file_path: &str) -> Result<Box<dyn AudioSource>> {
             }
         }
     } else if let Ok(file) = File::open(file_path) {
-        match try_symphonia(file, &ext, &ext, video_info.clone(), Some(file_path)) {
+        match try_symphonia(file, &ext, &ext, video_info, Some(file_path)) {
             Ok(source) => return Ok(source),
             Err(e) => {
                 println!(

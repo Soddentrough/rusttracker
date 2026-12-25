@@ -1,6 +1,6 @@
 [package]
 name = "rt-decode"
-version = "0.11.0"
+version = "0.12.0"
 edition = "2024"
 license = "GPL-3.0-or-later"
 
@@ -10,15 +10,15 @@ mpegh = []
 
 [dependencies]
 rt-core = { path = "../rt-core" }
-anyhow = "1.0.102"
-crossbeam-channel = "0.5.15"
-symphonia = { version = "0.6.1", features = ["all"] }
+anyhow.workspace = true
+crossbeam-channel.workspace = true
+symphonia.workspace = true
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
-ffmpeg-next = { version = "9.1.0", default-features = false, features = ["codec", "format", "software-resampling", "software-scaling"] }
+ffmpeg-next.workspace = true
 
 [target.'cfg(target_os = "android")'.dependencies]
-ffmpeg-next = { version = "9.1.0", default-features = false, features = ["static", "codec", "format", "software-resampling", "software-scaling"] }
+ffmpeg-next = { workspace = true, features = ["static"] }
 
 [build-dependencies]
 cc = "1.2"

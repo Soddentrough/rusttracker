@@ -69,6 +69,11 @@
   <content_rating type="oars-1.1" />
   
   <releases>
+    <release version="0.12.0" date="2026-12-25">
+      <description>
+        <p>Overhauled Synthwave 3D Racer models, highway layout, and shading; enhanced fluid visualizers with Stable Fluids, SOR pressure solvers, 3D smoke advection, bicubic silky sheen, and center-out surround mapping for Harmonic Fluid Score; refined Spectrum Canyon variants with logarithmic frequency axis and stereo split; polished shortcuts UI; unified workspace dependencies, patched 2026 RustSec advisories (rustls-webpki, webpki-roots, quick-xml, tokio), and optimized DSP FFT, FFmpeg video demuxing, and Retro Fire upload hot paths.</p>
+      </description>
+    </release>
     <release version="0.11.0" date="2026-12-11">
       <description>
         <p>Added Mechanical Flip-Disc (ID 32) and Harmonic Fluid Score (ID 33) visualizers, Synthwave 3D Racer camera and lighting enhancements, improved portrait and narrow-aspect framing, touch and gamepad variant cycling, an optional mpegh Cargo feature gate, real-time audio/UI/microphone/fire/touch stability hardening, and Linux ALSA null and virtual PCM driver filtering.</p>

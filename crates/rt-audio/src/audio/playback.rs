@@ -89,7 +89,7 @@ pub fn start_audio_thread(
                 crate::bitstream::start_bitstream_thread(
                     file_path,
                     shared_state.clone(),
-                    tx.clone(),
+                    tx,
                     stop_token.clone(),
                 )
             {
@@ -157,13 +157,7 @@ pub fn start_audio_thread(
                     state.video_info = Some(format!("{}{}", display_name, video_suffix));
                 }
 
-                spawn_dsp_thread(
-                    rx,
-                    shared_state.clone(),
-                    sample_rate,
-                    max_frequency,
-                    window_size,
-                );
+                spawn_dsp_thread(rx, shared_state, sample_rate, max_frequency, window_size);
                 return Ok(PlaybackHandle::Bitstream(Some(handle), stop_token));
             }
         }
@@ -1560,7 +1554,7 @@ fn run_dummy(
         Some(shutdown_rx),
     );
 
-    let shared_state_dummy = shared_state.clone();
+    let shared_state_dummy = shared_state;
 
     let thread_handle = std::thread::spawn(move || {
         let _shutdown_guard = shutdown_tx;
@@ -1814,7 +1808,7 @@ fn run_linux_pipewire_mpegh_714(
     );
 
     let stop_token_thread = stop_token.clone();
-    let shared_state_thread = shared_state.clone();
+    let shared_state_thread = shared_state;
     let thread_handle = std::thread::spawn(move || {
         let _shutdown_guard = shutdown_tx;
         let mut fft_buffer = vec![0.0f32; window_size];

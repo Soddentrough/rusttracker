@@ -238,7 +238,7 @@ pub fn build_track_info_lines(state: &AppState, inner_width: usize) -> Vec<Line<
             .clone()
             .unwrap_or_else(|| "Default Input".to_string())
     } else if is_network {
-        current_path_str.clone()
+        current_path_str
     } else {
         let abs_path = if std::path::Path::new(&current_path_str).is_absolute() {
             std::path::PathBuf::from(&current_path_str)
@@ -796,7 +796,7 @@ pub fn draw(f: &mut Frame, state: &AppState) {
                 " ".repeat(c.slot_w)
             } else if c.slot_w == 1 {
                 if label.len() == 1 {
-                    label.clone()
+                    label
                 } else {
                     let n = c.start_ch + 1;
                     if n <= 9 {
