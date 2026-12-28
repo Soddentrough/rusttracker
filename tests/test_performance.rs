@@ -5997,8 +5997,9 @@ fn test_synthwave_racer_cameras_and_lighting() {
             resolve_shader_includes(include_str!("../src/shaders/vis_synthwave_racer_fx.wgsl"));
         let post_src =
             resolve_shader_includes(include_str!("../src/shaders/vis_synthwave_racer_post.wgsl"));
-        let pixel_src =
-            resolve_shader_includes(include_str!("../src/shaders/vis_synthwave_racer_pixel.wgsl"));
+        let pixel_src = resolve_shader_includes(include_str!(
+            "../src/shaders/vis_synthwave_racer_pixel.wgsl"
+        ));
 
         let sky_mod = device.create_shader_module(ShaderModuleDescriptor {
             label: Some("Synthwave Sky Test Shader"),
@@ -6411,8 +6412,11 @@ fn test_synthwave_racer_cameras_and_lighting() {
                 cache: None,
             })
         };
-        let bloom_extract_pipe =
-            make_post_pipe("Racer Bloom Extract+H Test", "fs_bloom_extract_h", hdr_format);
+        let bloom_extract_pipe = make_post_pipe(
+            "Racer Bloom Extract+H Test",
+            "fs_bloom_extract_h",
+            hdr_format,
+        );
         let bloom_v_pipe = make_post_pipe("Racer Bloom V Test", "fs_bloom_v", hdr_format);
         let bloom_h2_pipe = make_post_pipe("Racer Bloom H2 Test", "fs_bloom_h2", hdr_format);
         let composite_pipe = make_post_pipe("Racer Composite Test", "fs_composite", color_format);

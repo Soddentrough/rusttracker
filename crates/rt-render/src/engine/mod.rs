@@ -1674,11 +1674,8 @@ impl VulkanEngine {
             "fs_bloom_h2",
             wgpu::TextureFormat::Rgba16Float,
         );
-        let racer_composite_pipeline = make_racer_post_pipe(
-            "Racer Composite Pipeline",
-            "fs_composite",
-            config.format,
-        );
+        let racer_composite_pipeline =
+            make_racer_post_pipe("Racer Composite Pipeline", "fs_composite", config.format);
 
         let (
             racer_hdr_view,

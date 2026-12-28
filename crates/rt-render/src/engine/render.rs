@@ -963,14 +963,16 @@ impl VulkanEngine {
                                     store: wgpu::StoreOp::Store,
                                 },
                             })],
-                            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                                view: &self.depth_texture_view,
-                                depth_ops: Some(wgpu::Operations {
-                                    load: wgpu::LoadOp::Clear(1.0),
-                                    store: wgpu::StoreOp::Store,
-                                }),
-                                stencil_ops: None,
-                            }),
+                            depth_stencil_attachment: Some(
+                                wgpu::RenderPassDepthStencilAttachment {
+                                    view: &self.depth_texture_view,
+                                    depth_ops: Some(wgpu::Operations {
+                                        load: wgpu::LoadOp::Clear(1.0),
+                                        store: wgpu::StoreOp::Store,
+                                    }),
+                                    stencil_ops: None,
+                                },
+                            ),
                             timestamp_writes: active_query_set.map(|qs| {
                                 wgpu::RenderPassTimestampWrites {
                                     query_set: qs,
@@ -1024,10 +1026,8 @@ impl VulkanEngine {
                         racer_hdr_pass.set_bind_group(0, &self.uniform_bind_group, &[]);
                         racer_hdr_pass.set_bind_group(1, &self.camera_bind_group, &[]);
                         racer_hdr_pass.set_bind_group(2, &self.racer_bind_group, &[]);
-                        racer_hdr_pass.set_vertex_buffer(
-                            0,
-                            self.racer_rival_mesh.vertex_buffer.slice(..),
-                        );
+                        racer_hdr_pass
+                            .set_vertex_buffer(0, self.racer_rival_mesh.vertex_buffer.slice(..));
                         racer_hdr_pass.set_index_buffer(
                             self.racer_rival_mesh.index_buffer.slice(..),
                             wgpu::IndexFormat::Uint32,
@@ -1147,127 +1147,132 @@ impl VulkanEngine {
                     comp.draw(0..3, 0..1);
                 }
             } else {
-            let mut render_pass_3d = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("3D Visualizer Render Pass"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &view,
-                    resolve_target: None,
-                    depth_slice: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(APP_DEFAULT_BG_CLEAR_COLOR),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: &self.depth_texture_view,
-                    depth_ops: Some(wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(1.0),
-                        store: wgpu::StoreOp::Discard,
+                let mut render_pass_3d = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("3D Visualizer Render Pass"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &view,
+                        resolve_target: None,
+                        depth_slice: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(APP_DEFAULT_BG_CLEAR_COLOR),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                        view: &self.depth_texture_view,
+                        depth_ops: Some(wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(1.0),
+                            store: wgpu::StoreOp::Discard,
+                        }),
+                        stencil_ops: None,
                     }),
-                    stencil_ops: None,
-                }),
-                timestamp_writes: active_query_set.map(|qs| wgpu::RenderPassTimestampWrites {
-                    query_set: qs,
-                    beginning_of_pass_write_index: Some(4),
-                    end_of_pass_write_index: Some(5),
-                }),
-                occlusion_query_set: None,
-                multiview_mask: None,
-            });
+                    timestamp_writes: active_query_set.map(|qs| wgpu::RenderPassTimestampWrites {
+                        query_set: qs,
+                        beginning_of_pass_write_index: Some(4),
+                        end_of_pass_write_index: Some(5),
+                    }),
+                    occlusion_query_set: None,
+                    multiview_mask: None,
+                });
 
-            render_pass_3d.set_viewport(vp_x, vp_y, vp_w, vp_h, 0.0, 1.0);
-            render_pass_3d.set_scissor_rect(vp_x as u32, vp_y as u32, vp_w as u32, vp_h as u32);
+                render_pass_3d.set_viewport(vp_x, vp_y, vp_w, vp_h, 0.0, 1.0);
+                render_pass_3d.set_scissor_rect(vp_x as u32, vp_y as u32, vp_w as u32, vp_h as u32);
 
-            if vis_def.id == 20 {
-                let biolum_bg = if self.fluid_dye_ping {
-                    &self.biolum_render_bg_a
-                } else {
-                    &self.biolum_render_bg_b
-                };
-                if let Some(bg_pipe) = &self.biolum_bg_pipeline {
-                    render_pass_3d.set_pipeline(bg_pipe);
+                if vis_def.id == 20 {
+                    let biolum_bg = if self.fluid_dye_ping {
+                        &self.biolum_render_bg_a
+                    } else {
+                        &self.biolum_render_bg_b
+                    };
+                    if let Some(bg_pipe) = &self.biolum_bg_pipeline {
+                        render_pass_3d.set_pipeline(bg_pipe);
+                        render_pass_3d.set_bind_group(0, &self.uniform_bind_group, &[]);
+                        render_pass_3d.set_bind_group(1, &self.camera_bind_group, &[]);
+                        render_pass_3d.draw(0..3, 0..1);
+                    }
+                    if let Some(ocean_pipe) = &self.biolum_ocean_pipeline {
+                        render_pass_3d.set_pipeline(ocean_pipe);
+                        render_pass_3d.set_bind_group(0, &self.uniform_bind_group, &[]);
+                        render_pass_3d.set_bind_group(1, &self.camera_bind_group, &[]);
+                        render_pass_3d.set_bind_group(2, biolum_bg, &[]);
+                        render_pass_3d
+                            .set_vertex_buffer(0, self.biolum_ocean_vertex_buffer.slice(..));
+                        render_pass_3d.set_index_buffer(
+                            self.biolum_ocean_index_buffer.slice(..),
+                            wgpu::IndexFormat::Uint32,
+                        );
+                        render_pass_3d.draw_indexed(0..self.biolum_ocean_index_count, 0, 0..1);
+                    }
+                } else if vis_def.id == 19 {
+                    render_pass_3d.set_pipeline(&self.vumeters_bg_pipeline);
                     render_pass_3d.set_bind_group(0, &self.uniform_bind_group, &[]);
-                    render_pass_3d.set_bind_group(1, &self.camera_bind_group, &[]);
+                    render_pass_3d.draw(0..3, 0..1);
+                } else if vis_def.id != 13 && vis_def.id != 29 && vis_def.id != 31 {
+                    render_pass_3d.set_pipeline(&self.clear_black_pipeline);
                     render_pass_3d.draw(0..3, 0..1);
                 }
-                if let Some(ocean_pipe) = &self.biolum_ocean_pipeline {
-                    render_pass_3d.set_pipeline(ocean_pipe);
-                    render_pass_3d.set_bind_group(0, &self.uniform_bind_group, &[]);
-                    render_pass_3d.set_bind_group(1, &self.camera_bind_group, &[]);
-                    render_pass_3d.set_bind_group(2, biolum_bg, &[]);
-                    render_pass_3d.set_vertex_buffer(0, self.biolum_ocean_vertex_buffer.slice(..));
-                    render_pass_3d.set_index_buffer(
-                        self.biolum_ocean_index_buffer.slice(..),
-                        wgpu::IndexFormat::Uint32,
-                    );
-                    render_pass_3d.draw_indexed(0..self.biolum_ocean_index_count, 0, 0..1);
+
+                if let Some(vis_pipeline) = self.render_pipelines[mode_idx].as_ref() {
+                    render_pass_3d.set_pipeline(vis_pipeline);
                 }
-            } else if vis_def.id == 19 {
-                render_pass_3d.set_pipeline(&self.vumeters_bg_pipeline);
                 render_pass_3d.set_bind_group(0, &self.uniform_bind_group, &[]);
-                render_pass_3d.draw(0..3, 0..1);
-            } else if vis_def.id != 13 && vis_def.id != 29 && vis_def.id != 31 {
-                render_pass_3d.set_pipeline(&self.clear_black_pipeline);
-                render_pass_3d.draw(0..3, 0..1);
-            }
 
-            if let Some(vis_pipeline) = self.render_pipelines[mode_idx].as_ref() {
-                render_pass_3d.set_pipeline(vis_pipeline);
-            }
-            render_pass_3d.set_bind_group(0, &self.uniform_bind_group, &[]);
-
-            if let crate::state::PipelineType::Mesh3D {
-                geometry,
-                instances,
-            } = &vis_def.pipeline_type
-            {
-                if vis_def.id == 23 {
-                    render_pass_3d.set_bind_group(1, &self.flip_render_bind_group, &[]);
-                    render_pass_3d.set_bind_group(2, &self.camera_bind_group, &[]);
-                } else {
-                    render_pass_3d.set_bind_group(1, &self.camera_bind_group, &[]);
-                    if vis_def.id == 20 {
-                        let biolum_bg = if self.fluid_dye_ping {
-                            &self.biolum_render_bg_a
-                        } else {
-                            &self.biolum_render_bg_b
-                        };
-                        render_pass_3d.set_bind_group(2, biolum_bg, &[]);
-                    } else if vis_def.id == 31 {
-                        render_pass_3d.set_bind_group(2, &self.acoustic_render_bind_group, &[]);
-                    }
-                }
-                if let Some(mesh) = self.mesh_registry.get(geometry) {
-                    render_pass_3d.set_vertex_buffer(0, mesh.vertex_buffer.slice(..));
-                    render_pass_3d
-                        .set_index_buffer(mesh.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
+                if let crate::state::PipelineType::Mesh3D {
+                    geometry,
+                    instances,
+                } = &vis_def.pipeline_type
+                {
                     if vis_def.id == 23 {
-                        render_pass_3d.draw_indexed_indirect(&self.lyrics_indirect_args_buffer, 0);
+                        render_pass_3d.set_bind_group(1, &self.flip_render_bind_group, &[]);
+                        render_pass_3d.set_bind_group(2, &self.camera_bind_group, &[]);
                     } else {
-                        render_pass_3d.draw_indexed(0..mesh.index_count, 0, 0..*instances);
+                        render_pass_3d.set_bind_group(1, &self.camera_bind_group, &[]);
+                        if vis_def.id == 20 {
+                            let biolum_bg = if self.fluid_dye_ping {
+                                &self.biolum_render_bg_a
+                            } else {
+                                &self.biolum_render_bg_b
+                            };
+                            render_pass_3d.set_bind_group(2, biolum_bg, &[]);
+                        } else if vis_def.id == 31 {
+                            render_pass_3d.set_bind_group(2, &self.acoustic_render_bind_group, &[]);
+                        }
+                    }
+                    if let Some(mesh) = self.mesh_registry.get(geometry) {
+                        render_pass_3d.set_vertex_buffer(0, mesh.vertex_buffer.slice(..));
+                        render_pass_3d.set_index_buffer(
+                            mesh.index_buffer.slice(..),
+                            wgpu::IndexFormat::Uint32,
+                        );
+                        if vis_def.id == 23 {
+                            render_pass_3d
+                                .draw_indexed_indirect(&self.lyrics_indirect_args_buffer, 0);
+                        } else {
+                            render_pass_3d.draw_indexed(0..mesh.index_count, 0, 0..*instances);
+                        }
+                    }
+
+                    if vis_def.id == 23 {
+                        render_pass_3d.set_pipeline(&self.water_splash_pipeline);
+                        render_pass_3d
+                            .set_vertex_buffer(0, self.splash_quad_vertex_buffer.slice(..));
+                        render_pass_3d.set_index_buffer(
+                            self.splash_quad_index_buffer.slice(..),
+                            wgpu::IndexFormat::Uint32,
+                        );
+                        render_pass_3d.draw_indexed_indirect(&self.splash_indirect_args_buffer, 0);
+                    }
+
+                    if vis_def.id == 13 {
+                        render_pass_3d.set_pipeline(&self.lamp_pipeline);
+                        render_pass_3d.set_vertex_buffer(0, self.lamp_vertex_buffer.slice(..));
+                        render_pass_3d.set_index_buffer(
+                            self.lamp_index_buffer.slice(..),
+                            wgpu::IndexFormat::Uint32,
+                        );
+                        render_pass_3d.draw_indexed(0..self.lamp_index_count, 0, 0..16);
                     }
                 }
-
-                if vis_def.id == 23 {
-                    render_pass_3d.set_pipeline(&self.water_splash_pipeline);
-                    render_pass_3d.set_vertex_buffer(0, self.splash_quad_vertex_buffer.slice(..));
-                    render_pass_3d.set_index_buffer(
-                        self.splash_quad_index_buffer.slice(..),
-                        wgpu::IndexFormat::Uint32,
-                    );
-                    render_pass_3d.draw_indexed_indirect(&self.splash_indirect_args_buffer, 0);
-                }
-
-                if vis_def.id == 13 {
-                    render_pass_3d.set_pipeline(&self.lamp_pipeline);
-                    render_pass_3d.set_vertex_buffer(0, self.lamp_vertex_buffer.slice(..));
-                    render_pass_3d.set_index_buffer(
-                        self.lamp_index_buffer.slice(..),
-                        wgpu::IndexFormat::Uint32,
-                    );
-                    render_pass_3d.draw_indexed(0..self.lamp_index_count, 0, 0..16);
-                }
-            }
             }
         }
 

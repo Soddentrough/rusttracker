@@ -2245,17 +2245,77 @@ pub fn generate_synthwave_racer_mesh() -> (Vec<Vertex>, Vec<u32>) {
         let (y0, y1) = (cy - hy, cy + hy);
         let (z0, z1) = (cz - hz, cz + hz);
         // -Z face (facing player/chase cam)
-        cyber_add_quad(verts, idxs, [x0, y0, z0], [x1, y0, z0], [x1, y1, z0], [x0, y1, z0], [0.0, 0.0, -1.0], mat, anchor_z);
+        cyber_add_quad(
+            verts,
+            idxs,
+            [x0, y0, z0],
+            [x1, y0, z0],
+            [x1, y1, z0],
+            [x0, y1, z0],
+            [0.0, 0.0, -1.0],
+            mat,
+            anchor_z,
+        );
         // +Z face
-        cyber_add_quad(verts, idxs, [x1, y0, z1], [x0, y0, z1], [x0, y1, z1], [x1, y1, z1], [0.0, 0.0, 1.0], mat, anchor_z);
+        cyber_add_quad(
+            verts,
+            idxs,
+            [x1, y0, z1],
+            [x0, y0, z1],
+            [x0, y1, z1],
+            [x1, y1, z1],
+            [0.0, 0.0, 1.0],
+            mat,
+            anchor_z,
+        );
         // +X face
-        cyber_add_quad(verts, idxs, [x1, y0, z0], [x1, y0, z1], [x1, y1, z1], [x1, y1, z0], [1.0, 0.0, 0.0], mat, anchor_z);
+        cyber_add_quad(
+            verts,
+            idxs,
+            [x1, y0, z0],
+            [x1, y0, z1],
+            [x1, y1, z1],
+            [x1, y1, z0],
+            [1.0, 0.0, 0.0],
+            mat,
+            anchor_z,
+        );
         // -X face
-        cyber_add_quad(verts, idxs, [x0, y0, z1], [x0, y0, z0], [x0, y1, z0], [x0, y1, z1], [-1.0, 0.0, 0.0], mat, anchor_z);
+        cyber_add_quad(
+            verts,
+            idxs,
+            [x0, y0, z1],
+            [x0, y0, z0],
+            [x0, y1, z0],
+            [x0, y1, z1],
+            [-1.0, 0.0, 0.0],
+            mat,
+            anchor_z,
+        );
         // +Y face
-        cyber_add_quad(verts, idxs, [x0, y1, z0], [x1, y1, z0], [x1, y1, z1], [x0, y1, z1], [0.0, 1.0, 0.0], mat, anchor_z);
+        cyber_add_quad(
+            verts,
+            idxs,
+            [x0, y1, z0],
+            [x1, y1, z0],
+            [x1, y1, z1],
+            [x0, y1, z1],
+            [0.0, 1.0, 0.0],
+            mat,
+            anchor_z,
+        );
         // -Y face
-        cyber_add_quad(verts, idxs, [x0, y0, z1], [x1, y0, z1], [x1, y0, z0], [x0, y0, z0], [0.0, -1.0, 0.0], mat, anchor_z);
+        cyber_add_quad(
+            verts,
+            idxs,
+            [x0, y0, z1],
+            [x1, y0, z1],
+            [x1, y0, z0],
+            [x0, y0, z0],
+            [0.0, -1.0, 0.0],
+            mat,
+            anchor_z,
+        );
     };
 
     // 4. Roadside Streetlamps, Palm Clusters & K-Rail Reflector Bollards (20 × 26m = 520m Loop [-140, +380))
@@ -2332,8 +2392,30 @@ pub fn generate_synthwave_racer_mesh() -> (Vec<Vertex>, Vec<u32>) {
         // Roadside neon reflector bollards / chevron posts mounted on K-rail top (±8.55, y = 0.78..1.24)
         for side in [-1.0_f32, 1.0_f32] {
             let bx = side * 8.55;
-            add_anchored_box(&mut vertices, &mut indices, bx, 0.93, pz, 0.07, 0.17, 0.07, 13.0, pz);
-            add_anchored_box(&mut vertices, &mut indices, bx, 1.17, pz, 0.08, 0.07, 0.08, 13.5, pz);
+            add_anchored_box(
+                &mut vertices,
+                &mut indices,
+                bx,
+                0.93,
+                pz,
+                0.07,
+                0.17,
+                0.07,
+                13.0,
+                pz,
+            );
+            add_anchored_box(
+                &mut vertices,
+                &mut indices,
+                bx,
+                1.17,
+                pz,
+                0.08,
+                0.07,
+                0.08,
+                13.5,
+                pz,
+            );
         }
     }
 
@@ -2343,30 +2425,173 @@ pub fn generate_synthwave_racer_mesh() -> (Vec<Vertex>, Vec<u32>) {
         let gz = -75.0 + (g as f32) * 130.0;
         for side in [-1.0_f32, 1.0_f32] {
             // Plinth rooted into verge outside K-rail (±9.35, clear of ±8.80 rail)
-            add_anchored_box(&mut vertices, &mut indices, side * 9.35, 1.05, gz, 0.30, 1.10, 0.44, 13.0, gz);
+            add_anchored_box(
+                &mut vertices,
+                &mut indices,
+                side * 9.35,
+                1.05,
+                gz,
+                0.30,
+                1.10,
+                0.44,
+                13.0,
+                gz,
+            );
             // Main upright truss pillar rising to gantry beam (y = 2.15..8.35)
-            add_anchored_box(&mut vertices, &mut indices, side * 9.35, 5.25, gz, 0.24, 3.10, 0.32, 13.0, gz);
+            add_anchored_box(
+                &mut vertices,
+                &mut indices,
+                side * 9.35,
+                5.25,
+                gz,
+                0.24,
+                3.10,
+                0.32,
+                13.0,
+                gz,
+            );
             // Angled inner shoulder gusset bracing the top beam
-            add_anchored_box(&mut vertices, &mut indices, side * 8.95, 7.55, gz, 0.42, 0.16, 0.28, 13.0, gz);
+            add_anchored_box(
+                &mut vertices,
+                &mut indices,
+                side * 8.95,
+                7.55,
+                gz,
+                0.42,
+                0.16,
+                0.28,
+                13.0,
+                gz,
+            );
             // Vertical neon edge accent on inner road-facing pillar flank
-            add_anchored_box(&mut vertices, &mut indices, side * 9.08, 4.45, gz - 0.18, 0.04, 3.15, 0.06, 13.5, gz);
-            add_anchored_box(&mut vertices, &mut indices, side * 9.08, 4.45, gz + 0.18, 0.04, 3.15, 0.06, 13.5, gz);
+            add_anchored_box(
+                &mut vertices,
+                &mut indices,
+                side * 9.08,
+                4.45,
+                gz - 0.18,
+                0.04,
+                3.15,
+                0.06,
+                13.5,
+                gz,
+            );
+            add_anchored_box(
+                &mut vertices,
+                &mut indices,
+                side * 9.08,
+                4.45,
+                gz + 0.18,
+                0.04,
+                3.15,
+                0.06,
+                13.5,
+                gz,
+            );
         }
         // Overhead horizontal truss crossbeam (top clearance y ≈ 7.68..8.38, spans ±9.6m)
-        add_anchored_box(&mut vertices, &mut indices, 0.0, 8.03, gz, 9.60, 0.31, 0.40, 13.0, gz);
+        add_anchored_box(
+            &mut vertices,
+            &mut indices,
+            0.0,
+            8.03,
+            gz,
+            9.60,
+            0.31,
+            0.40,
+            13.0,
+            gz,
+        );
         // Upper & lower flange lips for strong industrial silhouette
-        add_anchored_box(&mut vertices, &mut indices, 0.0, 8.37, gz, 9.65, 0.05, 0.48, 13.0, gz);
-        add_anchored_box(&mut vertices, &mut indices, 0.0, 7.69, gz, 9.65, 0.05, 0.48, 13.0, gz);
+        add_anchored_box(
+            &mut vertices,
+            &mut indices,
+            0.0,
+            8.37,
+            gz,
+            9.65,
+            0.05,
+            0.48,
+            13.0,
+            gz,
+        );
+        add_anchored_box(
+            &mut vertices,
+            &mut indices,
+            0.0,
+            7.69,
+            gz,
+            9.65,
+            0.05,
+            0.48,
+            13.0,
+            gz,
+        );
         // Full-span glowing horizontal neon bars on -Z (approaching) & +Z faces + underside strip
-        add_anchored_box(&mut vertices, &mut indices, 0.0, 7.98, gz - 0.44, 8.95, 0.09, 0.04, 13.5, gz);
-        add_anchored_box(&mut vertices, &mut indices, 0.0, 7.98, gz + 0.44, 8.95, 0.09, 0.04, 13.5, gz);
-        add_anchored_box(&mut vertices, &mut indices, 0.0, 7.63, gz, 8.60, 0.03, 0.14, 13.5, gz);
+        add_anchored_box(
+            &mut vertices,
+            &mut indices,
+            0.0,
+            7.98,
+            gz - 0.44,
+            8.95,
+            0.09,
+            0.04,
+            13.5,
+            gz,
+        );
+        add_anchored_box(
+            &mut vertices,
+            &mut indices,
+            0.0,
+            7.98,
+            gz + 0.44,
+            8.95,
+            0.09,
+            0.04,
+            13.5,
+            gz,
+        );
+        add_anchored_box(
+            &mut vertices,
+            &mut indices,
+            0.0,
+            7.63,
+            gz,
+            8.60,
+            0.03,
+            0.14,
+            13.5,
+            gz,
+        );
         // Flanking chevron light bars on approaching gantry face
         for side in [-1.0_f32, 1.0_f32] {
             for c in 0..3 {
                 let cx = side * (6.2 + (c as f32) * 0.95);
-                add_anchored_box(&mut vertices, &mut indices, cx, 8.18, gz - 0.46, 0.28, 0.05, 0.04, 13.5, gz);
-                add_anchored_box(&mut vertices, &mut indices, cx, 7.80, gz - 0.46, 0.28, 0.05, 0.04, 13.5, gz);
+                add_anchored_box(
+                    &mut vertices,
+                    &mut indices,
+                    cx,
+                    8.18,
+                    gz - 0.46,
+                    0.28,
+                    0.05,
+                    0.04,
+                    13.5,
+                    gz,
+                );
+                add_anchored_box(
+                    &mut vertices,
+                    &mut indices,
+                    cx,
+                    7.80,
+                    gz - 0.46,
+                    0.28,
+                    0.05,
+                    0.04,
+                    13.5,
+                    gz,
+                );
             }
         }
     }

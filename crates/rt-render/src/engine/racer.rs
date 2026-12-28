@@ -268,8 +268,7 @@ impl RacerSimState {
         };
 
         if dt_clamped > 0.0 {
-            self.sub_bass_env =
-                Self::smooth_env(self.sub_bass_env, sub_raw, 18.0, 6.5, dt_clamped);
+            self.sub_bass_env = Self::smooth_env(self.sub_bass_env, sub_raw, 18.0, 6.5, dt_clamped);
             self.sub_bass_slow =
                 Self::smooth_env(self.sub_bass_slow, sub_raw, 3.2, 2.4, dt_clamped);
             self.mid_env = Self::smooth_env(self.mid_env, mid_raw, 14.0, 5.5, dt_clamped);
@@ -365,7 +364,12 @@ impl RacerSimState {
                 self.treble_env,
             ],
             stereo_bpm: [self.left_env, self.right_env, bpm_norm, self.beat_phase],
-            track_motion: [self.travel_z, self.speed_mps, curve_at_car, hill_slope_at_car],
+            track_motion: [
+                self.travel_z,
+                self.speed_mps,
+                curve_at_car,
+                hill_slope_at_car,
+            ],
             car_pose: [sway_x, yaw_rad, self.roll_rad, self.pitch_rad],
             car_wheels: [
                 self.front_spin_rad,
