@@ -499,7 +499,7 @@ pub const VISUALIZERS: &[VisualizerDef] = &[
         id: 14,
         name: "Synthwave 3D Racer",
         filename: "vis_synthwave_racer_3d.wgsl",
-        description: "Multi-pass 3D supercar, highway & sunset horizon sky ('c' cycles camera)",
+        description: "Multi-pass 3D supercar, highway & sunset horizon sky ('c' cycles camera + OutRun Pixel mode)",
         pipeline_type: PipelineType::Mesh3D {
             geometry: Geometry::SynthwaveRacerScene,
             instances: 1,
@@ -776,7 +776,7 @@ impl CanyonMode {
     }
 }
 
-/// Camera viewpoints for Synthwave 3D Racer (Visualizer 14), cycled with `c`.
+/// Camera viewpoints & retro pixel mode for Synthwave 3D Racer (Visualizer 14), cycled with `c`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum SynthwaveRacerCamera {
     /// Classic behind-the-car OutRun chase camera.
@@ -790,15 +790,18 @@ pub enum SynthwaveRacerCamera {
     Hood,
     /// High sweeping helicopter orbit circling the supercar at 360°.
     Helicopter,
+    /// Bespoke 16-bit OutRun / Super Scaler arcade pixel-art mode.
+    OutRunPixel,
 }
 
 impl SynthwaveRacerCamera {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Chase,
         Self::HeroFront,
         Self::LowWheel,
         Self::Hood,
         Self::Helicopter,
+        Self::OutRunPixel,
     ];
 
     #[inline]
@@ -808,18 +811,20 @@ impl SynthwaveRacerCamera {
             Self::HeroFront => Self::LowWheel,
             Self::LowWheel => Self::Hood,
             Self::Hood => Self::Helicopter,
-            Self::Helicopter => Self::Chase,
+            Self::Helicopter => Self::OutRunPixel,
+            Self::OutRunPixel => Self::Chase,
         }
     }
 
     #[inline]
     pub const fn prev(self) -> Self {
         match self {
-            Self::Chase => Self::Helicopter,
+            Self::Chase => Self::OutRunPixel,
             Self::HeroFront => Self::Chase,
             Self::LowWheel => Self::HeroFront,
             Self::Hood => Self::LowWheel,
             Self::Helicopter => Self::Hood,
+            Self::OutRunPixel => Self::Helicopter,
         }
     }
 
@@ -831,6 +836,7 @@ impl SynthwaveRacerCamera {
             Self::LowWheel => "Low Wheel-Well",
             Self::Hood => "Hood / Driver",
             Self::Helicopter => "Helicopter Orbit",
+            Self::OutRunPixel => "OutRun Pixel",
         }
     }
 }

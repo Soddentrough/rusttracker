@@ -5988,10 +5988,17 @@ fn test_synthwave_racer_cameras_and_lighting() {
         }));
 
         let color_format = TextureFormat::Rgba8UnormSrgb;
+        let hdr_format = TextureFormat::Rgba16Float;
         let sky_src =
             resolve_shader_includes(include_str!("../src/shaders/vis_synthwave_racer_sky.wgsl"));
         let scene_src =
             resolve_shader_includes(include_str!("../src/shaders/vis_synthwave_racer_3d.wgsl"));
+        let fx_src =
+            resolve_shader_includes(include_str!("../src/shaders/vis_synthwave_racer_fx.wgsl"));
+        let post_src =
+            resolve_shader_includes(include_str!("../src/shaders/vis_synthwave_racer_post.wgsl"));
+        let pixel_src =
+            resolve_shader_includes(include_str!("../src/shaders/vis_synthwave_racer_pixel.wgsl"));
 
         let sky_mod = device.create_shader_module(ShaderModuleDescriptor {
             label: Some("Synthwave Sky Test Shader"),
@@ -6000,6 +6007,18 @@ fn test_synthwave_racer_cameras_and_lighting() {
         let scene_mod = device.create_shader_module(ShaderModuleDescriptor {
             label: Some("Synthwave 3D Test Shader"),
             source: ShaderSource::Wgsl(std::borrow::Cow::Borrowed(&scene_src)),
+        });
+        let fx_mod = device.create_shader_module(ShaderModuleDescriptor {
+            label: Some("Synthwave FX Test Shader"),
+            source: ShaderSource::Wgsl(std::borrow::Cow::Borrowed(&fx_src)),
+        });
+        let post_mod = device.create_shader_module(ShaderModuleDescriptor {
+            label: Some("Synthwave Post Test Shader"),
+            source: ShaderSource::Wgsl(std::borrow::Cow::Borrowed(&post_src)),
+        });
+        let pixel_mod = device.create_shader_module(ShaderModuleDescriptor {
+            label: Some("Synthwave OutRun Pixel Test Shader"),
+            source: ShaderSource::Wgsl(std::borrow::Cow::Borrowed(&pixel_src)),
         });
 
         let audio_bgl = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
@@ -6040,6 +6059,19 @@ fn test_synthwave_racer_cameras_and_lighting() {
                 count: None,
             }],
         });
+        let racer_bgl = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
+            label: Some("Synthwave Racer Params BGL"),
+            entries: &[BindGroupLayoutEntry {
+                binding: 0,
+                visibility: ShaderStages::VERTEX | ShaderStages::FRAGMENT,
+                ty: BindingType::Buffer {
+                    ty: BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            }],
+        });
 
         let uniform_buf = device.create_buffer(&BufferDescriptor {
             label: Some("Synthwave Racer Audio Uniforms"),
@@ -6050,6 +6082,12 @@ fn test_synthwave_racer_cameras_and_lighting() {
         let cam_buf = device.create_buffer(&BufferDescriptor {
             label: Some("Synthwave Racer Camera Uniforms"),
             size: std::mem::size_of::<engine::CameraUniforms>() as u64,
+            usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let racer_buf = device.create_buffer(&BufferDescriptor {
+            label: Some("Synthwave Racer Params Uniforms"),
+            size: std::mem::size_of::<engine::RacerParams>() as u64,
             usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -6091,10 +6129,18 @@ fn test_synthwave_racer_cameras_and_lighting() {
                 resource: cam_buf.as_entire_binding(),
             }],
         });
+        let racer_bg = device.create_bind_group(&BindGroupDescriptor {
+            label: Some("Synthwave Racer Params BG"),
+            layout: &racer_bgl,
+            entries: &[BindGroupEntry {
+                binding: 0,
+                resource: racer_buf.as_entire_binding(),
+            }],
+        });
 
         let layout_3d = device.create_pipeline_layout(&PipelineLayoutDescriptor {
             label: Some("Synthwave Racer Test Pipeline Layout"),
-            bind_group_layouts: &[Some(&audio_bgl), Some(&cam_bgl)],
+            bind_group_layouts: &[Some(&audio_bgl), Some(&cam_bgl), Some(&racer_bgl)],
             immediate_size: 0,
         });
 
@@ -6111,7 +6157,7 @@ fn test_synthwave_racer_cameras_and_lighting() {
                 module: &sky_mod,
                 entry_point: Some("fs_main"),
                 targets: &[Some(ColorTargetState {
-                    format: color_format,
+                    format: hdr_format,
                     blend: Some(BlendState::REPLACE),
                     write_mask: ColorWrites::ALL,
                 })],
@@ -6125,6 +6171,32 @@ fn test_synthwave_racer_cameras_and_lighting() {
                 stencil: StencilState::default(),
                 bias: DepthBiasState::default(),
             }),
+            multisample: MultisampleState::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+
+        let pixel_pipe = device.create_render_pipeline(&RenderPipelineDescriptor {
+            label: Some("Synthwave OutRun Pixel Test Pipeline"),
+            layout: Some(&layout_3d),
+            vertex: VertexState {
+                module: &pixel_mod,
+                entry_point: Some("vs_main"),
+                buffers: &[],
+                compilation_options: Default::default(),
+            },
+            fragment: Some(FragmentState {
+                module: &pixel_mod,
+                entry_point: Some("fs_main"),
+                targets: &[Some(ColorTargetState {
+                    format: color_format,
+                    blend: Some(BlendState::REPLACE),
+                    write_mask: ColorWrites::ALL,
+                })],
+                compilation_options: Default::default(),
+            }),
+            primitive: PrimitiveState::default(),
+            depth_stencil: None,
             multisample: MultisampleState::default(),
             multiview_mask: None,
             cache: None,
@@ -6144,7 +6216,7 @@ fn test_synthwave_racer_cameras_and_lighting() {
                 module: &scene_mod,
                 entry_point: Some("fs_main"),
                 targets: &[Some(ColorTargetState {
-                    format: color_format,
+                    format: hdr_format,
                     blend: Some(BlendState::REPLACE),
                     write_mask: ColorWrites::ALL,
                 })],
@@ -6170,6 +6242,180 @@ fn test_synthwave_racer_cameras_and_lighting() {
             multiview_mask: None,
             cache: None,
         });
+        let rival_pipe = device.create_render_pipeline(&RenderPipelineDescriptor {
+            label: Some("Synthwave Rival Test Pipeline"),
+            layout: Some(&layout_3d),
+            vertex: VertexState {
+                module: &scene_mod,
+                entry_point: Some("vs_main_rival"),
+                buffers: &vertex_buffers,
+                compilation_options: Default::default(),
+            },
+            fragment: Some(FragmentState {
+                module: &scene_mod,
+                entry_point: Some("fs_main"),
+                targets: &[Some(ColorTargetState {
+                    format: hdr_format,
+                    blend: Some(BlendState::REPLACE),
+                    write_mask: ColorWrites::ALL,
+                })],
+                compilation_options: Default::default(),
+            }),
+            primitive: PrimitiveState {
+                topology: PrimitiveTopology::TriangleList,
+                strip_index_format: None,
+                front_face: FrontFace::Ccw,
+                cull_mode: None,
+                polygon_mode: PolygonMode::Fill,
+                unclipped_depth: false,
+                conservative: false,
+            },
+            depth_stencil: Some(DepthStencilState {
+                format: TextureFormat::Depth32Float,
+                depth_write_enabled: Some(true),
+                depth_compare: Some(CompareFunction::LessEqual),
+                stencil: StencilState::default(),
+                bias: DepthBiasState::default(),
+            }),
+            multisample: MultisampleState::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+        let fx_pipe = device.create_render_pipeline(&RenderPipelineDescriptor {
+            label: Some("Synthwave FX Test Pipeline"),
+            layout: Some(&layout_3d),
+            vertex: VertexState {
+                module: &fx_mod,
+                entry_point: Some("vs_fx"),
+                buffers: &[],
+                compilation_options: Default::default(),
+            },
+            fragment: Some(FragmentState {
+                module: &fx_mod,
+                entry_point: Some("fs_fx"),
+                targets: &[Some(ColorTargetState {
+                    format: hdr_format,
+                    blend: Some(BlendState {
+                        color: BlendComponent {
+                            src_factor: BlendFactor::One,
+                            dst_factor: BlendFactor::One,
+                            operation: BlendOperation::Add,
+                        },
+                        alpha: BlendComponent::OVER,
+                    }),
+                    write_mask: ColorWrites::ALL,
+                })],
+                compilation_options: Default::default(),
+            }),
+            primitive: PrimitiveState {
+                topology: PrimitiveTopology::TriangleList,
+                strip_index_format: None,
+                front_face: FrontFace::Ccw,
+                cull_mode: None,
+                polygon_mode: PolygonMode::Fill,
+                unclipped_depth: false,
+                conservative: false,
+            },
+            depth_stencil: Some(DepthStencilState {
+                format: TextureFormat::Depth32Float,
+                depth_write_enabled: Some(false),
+                depth_compare: Some(CompareFunction::LessEqual),
+                stencil: StencilState::default(),
+                bias: DepthBiasState::default(),
+            }),
+            multisample: MultisampleState::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+
+        let post_bgl = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
+            label: Some("Synthwave Post Test BGL"),
+            entries: &[
+                BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: ShaderStages::FRAGMENT,
+                    ty: BindingType::Texture {
+                        sample_type: TextureSampleType::Float { filterable: true },
+                        view_dimension: TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: ShaderStages::FRAGMENT,
+                    ty: BindingType::Texture {
+                        sample_type: TextureSampleType::Float { filterable: true },
+                        view_dimension: TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: ShaderStages::FRAGMENT,
+                    ty: BindingType::Sampler(SamplerBindingType::Filtering),
+                    count: None,
+                },
+                BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: ShaderStages::VERTEX | ShaderStages::FRAGMENT,
+                    ty: BindingType::Buffer {
+                        ty: BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+            ],
+        });
+        let post_layout = device.create_pipeline_layout(&PipelineLayoutDescriptor {
+            label: Some("Synthwave Post Test Layout"),
+            bind_group_layouts: &[Some(&post_bgl)],
+            immediate_size: 0,
+        });
+        let post_sampler = device.create_sampler(&SamplerDescriptor {
+            label: Some("Synthwave Post Test Sampler"),
+            address_mode_u: AddressMode::ClampToEdge,
+            address_mode_v: AddressMode::ClampToEdge,
+            address_mode_w: AddressMode::ClampToEdge,
+            mag_filter: FilterMode::Linear,
+            min_filter: FilterMode::Linear,
+            mipmap_filter: MipmapFilterMode::Nearest,
+            ..Default::default()
+        });
+        let make_post_pipe = |label: &str, fs_entry: &str, format: TextureFormat| {
+            device.create_render_pipeline(&RenderPipelineDescriptor {
+                label: Some(label),
+                layout: Some(&post_layout),
+                vertex: VertexState {
+                    module: &post_mod,
+                    entry_point: Some("vs_post"),
+                    buffers: &[],
+                    compilation_options: Default::default(),
+                },
+                fragment: Some(FragmentState {
+                    module: &post_mod,
+                    entry_point: Some(fs_entry),
+                    targets: &[Some(ColorTargetState {
+                        format,
+                        blend: Some(BlendState::REPLACE),
+                        write_mask: ColorWrites::ALL,
+                    })],
+                    compilation_options: Default::default(),
+                }),
+                primitive: PrimitiveState::default(),
+                depth_stencil: None,
+                multisample: MultisampleState::default(),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
+        let bloom_extract_pipe =
+            make_post_pipe("Racer Bloom Extract+H Test", "fs_bloom_extract_h", hdr_format);
+        let bloom_v_pipe = make_post_pipe("Racer Bloom V Test", "fs_bloom_v", hdr_format);
+        let bloom_h2_pipe = make_post_pipe("Racer Bloom H2 Test", "fs_bloom_h2", hdr_format);
+        let composite_pipe = make_post_pipe("Racer Composite Test", "fs_composite", color_format);
 
         let (verts, inds) = engine::generate_synthwave_racer_mesh();
         let vbuf = device.create_buffer(&BufferDescriptor {
@@ -6187,6 +6433,66 @@ fn test_synthwave_racer_cameras_and_lighting() {
         });
         queue.write_buffer(&ibuf, 0, bytemuck::cast_slice(&inds));
         let idx_count = inds.len() as u32;
+
+        let (rverts, rinds) = engine::generate_synthwave_racer_rival_mesh();
+        let rvbuf = device.create_buffer(&BufferDescriptor {
+            label: Some("Synthwave Rival Vertices"),
+            size: (rverts.len() * std::mem::size_of::<engine::Vertex>()) as u64,
+            usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        queue.write_buffer(&rvbuf, 0, bytemuck::cast_slice(&rverts));
+        let ribuf = device.create_buffer(&BufferDescriptor {
+            label: Some("Synthwave Rival Indices"),
+            size: (rinds.len() * std::mem::size_of::<u32>()) as u64,
+            usage: BufferUsages::INDEX | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        queue.write_buffer(&ribuf, 0, bytemuck::cast_slice(&rinds));
+        let ridx_count = rinds.len() as u32;
+
+        let make_rt = |label: &str, tw: u32, th: u32| {
+            device
+                .create_texture(&TextureDescriptor {
+                    label: Some(label),
+                    size: Extent3d {
+                        width: tw.max(1),
+                        height: th.max(1),
+                        depth_or_array_layers: 1,
+                    },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: TextureDimension::D2,
+                    format: hdr_format,
+                    usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
+                    view_formats: &[],
+                })
+                .create_view(&TextureViewDescriptor::default())
+        };
+        let make_post_bg = |label: &str, src: &TextureView, bloom: &TextureView| {
+            device.create_bind_group(&BindGroupDescriptor {
+                label: Some(label),
+                layout: &post_bgl,
+                entries: &[
+                    BindGroupEntry {
+                        binding: 0,
+                        resource: BindingResource::TextureView(src),
+                    },
+                    BindGroupEntry {
+                        binding: 1,
+                        resource: BindingResource::TextureView(bloom),
+                    },
+                    BindGroupEntry {
+                        binding: 2,
+                        resource: BindingResource::Sampler(&post_sampler),
+                    },
+                    BindGroupEntry {
+                        binding: 3,
+                        resource: racer_buf.as_entire_binding(),
+                    },
+                ],
+            })
+        };
 
         let snapshot_dir = std::env::var("RT_SAVE_RACER_SNAPSHOT_DIR").ok();
         if let Some(dir) = &snapshot_dir {
@@ -6224,6 +6530,12 @@ fn test_synthwave_racer_cameras_and_lighting() {
                 720u32,
                 state::SynthwaveRacerCamera::Helicopter,
                 "racer_helicopter_16x9.png",
+            ),
+            (
+                1280u32,
+                720u32,
+                state::SynthwaveRacerCamera::OutRunPixel,
+                "racer_outrun_pixel_16x9.png",
             ),
             (
                 1400u32,
@@ -6281,6 +6593,29 @@ fn test_synthwave_racer_cameras_and_lighting() {
             };
             queue.write_buffer(&cam_buf, 0, bytemuck::cast_slice(&[cu]));
 
+            let bass_pulse =
+                ((u.spectrum[1] + u.spectrum[2] + u.spectrum[3]) / 180.0).clamp(0.0, 1.2);
+            let mid_pulse = ((u.spectrum[20] + u.spectrum[28]) / 130.0).clamp(0.0, 1.2);
+            let treble_pulse = ((u.spectrum[70] + u.spectrum[85]) / 120.0).clamp(0.0, 1.2);
+            let rp_params = engine::RacerParams::for_static_time(
+                smooth_time,
+                eye,
+                fov_deg,
+                cam_mode,
+                bass_pulse,
+                mid_pulse,
+                treble_pulse,
+            );
+            queue.write_buffer(&racer_buf, 0, bytemuck::cast_slice(&[rp_params]));
+
+            let hdr_view = make_rt("Racer Test HDR", w, h);
+            let bloom_a_view = make_rt("Racer Test Bloom A", w / 2, h / 2);
+            let bloom_b_view = make_rt("Racer Test Bloom B", w / 2, h / 2);
+            let bg_extract = make_post_bg("Racer Test BG Extract", &hdr_view, &hdr_view);
+            let bg_v = make_post_bg("Racer Test BG V", &bloom_a_view, &hdr_view);
+            let bg_h2 = make_post_bg("Racer Test BG H2", &bloom_b_view, &hdr_view);
+            let bg_comp = make_post_bg("Racer Test BG Comp", &hdr_view, &bloom_a_view);
+
             let color_tex = device.create_texture(&TextureDescriptor {
                 label: Some("Synthwave Racer Color"),
                 size: Extent3d {
@@ -6321,9 +6656,9 @@ fn test_synthwave_racer_cameras_and_lighting() {
             });
 
             let mut enc = device.create_command_encoder(&CommandEncoderDescriptor::default());
-            {
-                let mut rp = enc.begin_render_pass(&RenderPassDescriptor {
-                    label: Some("Synthwave Racer Test Pass"),
+            if cam_mode == state::SynthwaveRacerCamera::OutRunPixel {
+                let mut pp = enc.begin_render_pass(&RenderPassDescriptor {
+                    label: Some("Racer Test OutRun Pixel Pass"),
                     color_attachments: &[Some(RenderPassColorAttachment {
                         view: &color_view,
                         resolve_target: None,
@@ -6338,29 +6673,158 @@ fn test_synthwave_racer_cameras_and_lighting() {
                         },
                         depth_slice: None,
                     })],
-                    depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
-                        view: &depth_view,
-                        depth_ops: Some(Operations {
-                            load: LoadOp::Clear(1.0),
-                            store: StoreOp::Discard,
-                        }),
-                        stencil_ops: None,
-                    }),
+                    depth_stencil_attachment: None,
                     timestamp_writes: None,
                     occlusion_query_set: None,
                     multiview_mask: None,
                 });
-                rp.set_pipeline(&sky_pipe);
-                rp.set_bind_group(0, &audio_bg, &[]);
-                rp.set_bind_group(1, &cam_bg, &[]);
-                rp.draw(0..3, 0..1);
+                pp.set_pipeline(&pixel_pipe);
+                pp.set_bind_group(0, &audio_bg, &[]);
+                pp.set_bind_group(1, &cam_bg, &[]);
+                pp.set_bind_group(2, &racer_bg, &[]);
+                pp.draw(0..3, 0..1);
+            } else {
+                {
+                    let mut rp = enc.begin_render_pass(&RenderPassDescriptor {
+                        label: Some("Racer Test HDR 3D Pass"),
+                        color_attachments: &[Some(RenderPassColorAttachment {
+                            view: &hdr_view,
+                            resolve_target: None,
+                            ops: Operations {
+                                load: LoadOp::Clear(Color::BLACK),
+                                store: StoreOp::Store,
+                            },
+                            depth_slice: None,
+                        })],
+                        depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
+                            view: &depth_view,
+                            depth_ops: Some(Operations {
+                                load: LoadOp::Clear(1.0),
+                                store: StoreOp::Store,
+                            }),
+                            stencil_ops: None,
+                        }),
+                        timestamp_writes: None,
+                        occlusion_query_set: None,
+                        multiview_mask: None,
+                    });
+                    rp.set_pipeline(&sky_pipe);
+                    rp.set_bind_group(0, &audio_bg, &[]);
+                    rp.set_bind_group(1, &cam_bg, &[]);
+                    rp.set_bind_group(2, &racer_bg, &[]);
+                    rp.draw(0..3, 0..1);
 
-                rp.set_pipeline(&scene_pipe);
-                rp.set_bind_group(0, &audio_bg, &[]);
-                rp.set_bind_group(1, &cam_bg, &[]);
-                rp.set_vertex_buffer(0, vbuf.slice(..));
-                rp.set_index_buffer(ibuf.slice(..), IndexFormat::Uint32);
-                rp.draw_indexed(0..idx_count, 0, 0..1);
+                    rp.set_pipeline(&scene_pipe);
+                    rp.set_bind_group(0, &audio_bg, &[]);
+                    rp.set_bind_group(1, &cam_bg, &[]);
+                    rp.set_bind_group(2, &racer_bg, &[]);
+                    rp.set_vertex_buffer(0, vbuf.slice(..));
+                    rp.set_index_buffer(ibuf.slice(..), IndexFormat::Uint32);
+                    rp.draw_indexed(0..idx_count, 0, 0..1);
+
+                    rp.set_pipeline(&rival_pipe);
+                    rp.set_bind_group(0, &audio_bg, &[]);
+                    rp.set_bind_group(1, &cam_bg, &[]);
+                    rp.set_bind_group(2, &racer_bg, &[]);
+                    rp.set_vertex_buffer(0, rvbuf.slice(..));
+                    rp.set_index_buffer(ribuf.slice(..), IndexFormat::Uint32);
+                    rp.draw_indexed(0..ridx_count, 0, 0..engine::RACER_RIVAL_COUNT as u32);
+
+                    rp.set_pipeline(&fx_pipe);
+                    rp.set_bind_group(0, &audio_bg, &[]);
+                    rp.set_bind_group(1, &cam_bg, &[]);
+                    rp.set_bind_group(2, &racer_bg, &[]);
+                    rp.draw(0..6, 0..engine::RACER_FX_INSTANCE_COUNT);
+                }
+                {
+                    let mut bp = enc.begin_render_pass(&RenderPassDescriptor {
+                        label: Some("Racer Test Bloom Extract+H"),
+                        color_attachments: &[Some(RenderPassColorAttachment {
+                            view: &bloom_a_view,
+                            resolve_target: None,
+                            ops: Operations {
+                                load: LoadOp::Clear(Color::BLACK),
+                                store: StoreOp::Store,
+                            },
+                            depth_slice: None,
+                        })],
+                        depth_stencil_attachment: None,
+                        timestamp_writes: None,
+                        occlusion_query_set: None,
+                        multiview_mask: None,
+                    });
+                    bp.set_pipeline(&bloom_extract_pipe);
+                    bp.set_bind_group(0, &bg_extract, &[]);
+                    bp.draw(0..3, 0..1);
+                }
+                {
+                    let mut bp = enc.begin_render_pass(&RenderPassDescriptor {
+                        label: Some("Racer Test Bloom V"),
+                        color_attachments: &[Some(RenderPassColorAttachment {
+                            view: &bloom_b_view,
+                            resolve_target: None,
+                            ops: Operations {
+                                load: LoadOp::Clear(Color::BLACK),
+                                store: StoreOp::Store,
+                            },
+                            depth_slice: None,
+                        })],
+                        depth_stencil_attachment: None,
+                        timestamp_writes: None,
+                        occlusion_query_set: None,
+                        multiview_mask: None,
+                    });
+                    bp.set_pipeline(&bloom_v_pipe);
+                    bp.set_bind_group(0, &bg_v, &[]);
+                    bp.draw(0..3, 0..1);
+                }
+                {
+                    let mut bp = enc.begin_render_pass(&RenderPassDescriptor {
+                        label: Some("Racer Test Bloom H2"),
+                        color_attachments: &[Some(RenderPassColorAttachment {
+                            view: &bloom_a_view,
+                            resolve_target: None,
+                            ops: Operations {
+                                load: LoadOp::Clear(Color::BLACK),
+                                store: StoreOp::Store,
+                            },
+                            depth_slice: None,
+                        })],
+                        depth_stencil_attachment: None,
+                        timestamp_writes: None,
+                        occlusion_query_set: None,
+                        multiview_mask: None,
+                    });
+                    bp.set_pipeline(&bloom_h2_pipe);
+                    bp.set_bind_group(0, &bg_h2, &[]);
+                    bp.draw(0..3, 0..1);
+                }
+                {
+                    let mut comp = enc.begin_render_pass(&RenderPassDescriptor {
+                        label: Some("Racer Test Composite"),
+                        color_attachments: &[Some(RenderPassColorAttachment {
+                            view: &color_view,
+                            resolve_target: None,
+                            ops: Operations {
+                                load: LoadOp::Clear(Color {
+                                    r: 0.0,
+                                    g: 1.0,
+                                    b: 0.0,
+                                    a: 1.0,
+                                }),
+                                store: StoreOp::Store,
+                            },
+                            depth_slice: None,
+                        })],
+                        depth_stencil_attachment: None,
+                        timestamp_writes: None,
+                        occlusion_query_set: None,
+                        multiview_mask: None,
+                    });
+                    comp.set_pipeline(&composite_pipe);
+                    comp.set_bind_group(0, &bg_comp, &[]);
+                    comp.draw(0..3, 0..1);
+                }
             }
             enc.copy_texture_to_buffer(
                 TexelCopyTextureInfo {
@@ -6497,6 +6961,24 @@ fn test_synthwave_racer_cameras_and_lighting() {
                     .to_cols_array_2d(),
                 };
                 queue.write_buffer(&cam_buf, 0, bytemuck::cast_slice(&[cu]));
+                let rp_params = engine::RacerParams::for_static_time(
+                    smooth_time,
+                    eye,
+                    fov_deg,
+                    state::SynthwaveRacerCamera::HeroFront,
+                    0.9,
+                    0.5,
+                    0.4,
+                );
+                queue.write_buffer(&racer_buf, 0, bytemuck::cast_slice(&[rp_params]));
+
+                let hdr_view = make_rt("Racer Perf HDR", bw, bh);
+                let bloom_a_view = make_rt("Racer Perf Bloom A", bw / 2, bh / 2);
+                let bloom_b_view = make_rt("Racer Perf Bloom B", bw / 2, bh / 2);
+                let bg_extract = make_post_bg("Racer Perf BG Extract", &hdr_view, &hdr_view);
+                let bg_v = make_post_bg("Racer Perf BG V", &bloom_a_view, &hdr_view);
+                let bg_h2 = make_post_bg("Racer Perf BG H2", &bloom_b_view, &hdr_view);
+                let bg_comp = make_post_bg("Racer Perf BG Comp", &hdr_view, &bloom_a_view);
 
                 let color_tex = device.create_texture(&TextureDescriptor {
                     label: Some("Racer Perf Color"),
@@ -6554,9 +7036,9 @@ fn test_synthwave_racer_cameras_and_lighting() {
                         device.create_command_encoder(&CommandEncoderDescriptor::default());
                     {
                         let mut rp = enc.begin_render_pass(&RenderPassDescriptor {
-                            label: Some("Racer Perf Pass"),
+                            label: Some("Racer Perf HDR 3D Pass"),
                             color_attachments: &[Some(RenderPassColorAttachment {
-                                view: &color_view,
+                                view: &hdr_view,
                                 resolve_target: None,
                                 ops: Operations {
                                     load: LoadOp::Clear(Color::BLACK),
@@ -6568,14 +7050,14 @@ fn test_synthwave_racer_cameras_and_lighting() {
                                 view: &depth_view,
                                 depth_ops: Some(Operations {
                                     load: LoadOp::Clear(1.0),
-                                    store: StoreOp::Discard,
+                                    store: StoreOp::Store,
                                 }),
                                 stencil_ops: None,
                             }),
                             timestamp_writes: Some(RenderPassTimestampWrites {
                                 query_set: &qs,
                                 beginning_of_pass_write_index: Some(0),
-                                end_of_pass_write_index: Some(1),
+                                end_of_pass_write_index: None,
                             }),
                             occlusion_query_set: None,
                             multiview_mask: None,
@@ -6583,14 +7065,118 @@ fn test_synthwave_racer_cameras_and_lighting() {
                         rp.set_pipeline(&sky_pipe);
                         rp.set_bind_group(0, &audio_bg, &[]);
                         rp.set_bind_group(1, &cam_bg, &[]);
+                        rp.set_bind_group(2, &racer_bg, &[]);
                         rp.draw(0..3, 0..1);
 
                         rp.set_pipeline(&scene_pipe);
                         rp.set_bind_group(0, &audio_bg, &[]);
                         rp.set_bind_group(1, &cam_bg, &[]);
+                        rp.set_bind_group(2, &racer_bg, &[]);
                         rp.set_vertex_buffer(0, vbuf.slice(..));
                         rp.set_index_buffer(ibuf.slice(..), IndexFormat::Uint32);
                         rp.draw_indexed(0..idx_count, 0, 0..1);
+
+                        rp.set_pipeline(&rival_pipe);
+                        rp.set_bind_group(0, &audio_bg, &[]);
+                        rp.set_bind_group(1, &cam_bg, &[]);
+                        rp.set_bind_group(2, &racer_bg, &[]);
+                        rp.set_vertex_buffer(0, rvbuf.slice(..));
+                        rp.set_index_buffer(ribuf.slice(..), IndexFormat::Uint32);
+                        rp.draw_indexed(0..ridx_count, 0, 0..engine::RACER_RIVAL_COUNT as u32);
+
+                        rp.set_pipeline(&fx_pipe);
+                        rp.set_bind_group(0, &audio_bg, &[]);
+                        rp.set_bind_group(1, &cam_bg, &[]);
+                        rp.set_bind_group(2, &racer_bg, &[]);
+                        rp.draw(0..6, 0..engine::RACER_FX_INSTANCE_COUNT);
+                    }
+                    {
+                        let mut bp = enc.begin_render_pass(&RenderPassDescriptor {
+                            label: Some("Racer Perf Bloom Extract+H"),
+                            color_attachments: &[Some(RenderPassColorAttachment {
+                                view: &bloom_a_view,
+                                resolve_target: None,
+                                ops: Operations {
+                                    load: LoadOp::Clear(Color::BLACK),
+                                    store: StoreOp::Store,
+                                },
+                                depth_slice: None,
+                            })],
+                            depth_stencil_attachment: None,
+                            timestamp_writes: None,
+                            occlusion_query_set: None,
+                            multiview_mask: None,
+                        });
+                        bp.set_pipeline(&bloom_extract_pipe);
+                        bp.set_bind_group(0, &bg_extract, &[]);
+                        bp.draw(0..3, 0..1);
+                    }
+                    {
+                        let mut bp = enc.begin_render_pass(&RenderPassDescriptor {
+                            label: Some("Racer Perf Bloom V"),
+                            color_attachments: &[Some(RenderPassColorAttachment {
+                                view: &bloom_b_view,
+                                resolve_target: None,
+                                ops: Operations {
+                                    load: LoadOp::Clear(Color::BLACK),
+                                    store: StoreOp::Store,
+                                },
+                                depth_slice: None,
+                            })],
+                            depth_stencil_attachment: None,
+                            timestamp_writes: None,
+                            occlusion_query_set: None,
+                            multiview_mask: None,
+                        });
+                        bp.set_pipeline(&bloom_v_pipe);
+                        bp.set_bind_group(0, &bg_v, &[]);
+                        bp.draw(0..3, 0..1);
+                    }
+                    {
+                        let mut bp = enc.begin_render_pass(&RenderPassDescriptor {
+                            label: Some("Racer Perf Bloom H2"),
+                            color_attachments: &[Some(RenderPassColorAttachment {
+                                view: &bloom_a_view,
+                                resolve_target: None,
+                                ops: Operations {
+                                    load: LoadOp::Clear(Color::BLACK),
+                                    store: StoreOp::Store,
+                                },
+                                depth_slice: None,
+                            })],
+                            depth_stencil_attachment: None,
+                            timestamp_writes: None,
+                            occlusion_query_set: None,
+                            multiview_mask: None,
+                        });
+                        bp.set_pipeline(&bloom_h2_pipe);
+                        bp.set_bind_group(0, &bg_h2, &[]);
+                        bp.draw(0..3, 0..1);
+                    }
+                    {
+                        let mut comp = enc.begin_render_pass(&RenderPassDescriptor {
+                            label: Some("Racer Perf Composite"),
+                            color_attachments: &[Some(RenderPassColorAttachment {
+                                view: &color_view,
+                                resolve_target: None,
+                                ops: Operations {
+                                    load: LoadOp::Clear(Color::BLACK),
+                                    store: StoreOp::Store,
+                                },
+                                depth_slice: None,
+                            })],
+                            depth_stencil_attachment: None,
+                            timestamp_writes: Some(RenderPassTimestampWrites {
+                                query_set: &qs,
+                                beginning_of_pass_write_index: None,
+                                end_of_pass_write_index: Some(1),
+                            }),
+                            occlusion_query_set: None,
+                            multiview_mask: None,
+                        });
+                        comp.set_pipeline(&composite_pipe);
+                        comp.set_bind_group(0, &bg_comp, &[]);
+                        comp.draw(0..3, 0..1);
                     }
                     enc.resolve_query_set(&qs, 0..2, &res_buf, 0);
                     enc.copy_buffer_to_buffer(&res_buf, 0, &ts_read_buf, 0, 16);
@@ -6617,13 +7203,139 @@ fn test_synthwave_racer_cameras_and_lighting() {
                     }
                 }
                 let avg_ms = sum_ms / iters as f32;
-                println!("Synthwave Racer {label} GPU 2-pass render: {avg_ms:.3} ms");
+                println!("Synthwave Racer {label} GPU 5-pass render: {avg_ms:.3} ms");
                 if let Some(limit) = budget_ms {
                     assert!(
                         avg_ms < limit,
                         "Synthwave Racer {label} render exceeded {limit:.3}ms budget: {avg_ms:.3} ms"
                     );
                 }
+            }
+
+            // Benchmark bespoke single-pass OutRunPixel mode at 1280x720
+            {
+                let bw = 1280u32;
+                let bh = 720u32;
+                let aspect = bw as f32 / bh as f32;
+                let (eye, target, up, fov_deg) = engine::compute_synthwave_racer_camera(
+                    smooth_time,
+                    aspect,
+                    state::SynthwaveRacerCamera::OutRunPixel,
+                );
+                let cu = engine::CameraUniforms {
+                    view_matrix: glam::camera::rh::view::look_at_mat4(eye, target, up)
+                        .to_cols_array_2d(),
+                    proj_matrix: glam::camera::rh::proj::opengl::perspective(
+                        fov_deg.to_radians(),
+                        aspect,
+                        0.1,
+                        1000.0,
+                    )
+                    .to_cols_array_2d(),
+                };
+                queue.write_buffer(&cam_buf, 0, bytemuck::cast_slice(&[cu]));
+                let rp_params = engine::RacerParams::for_static_time(
+                    smooth_time,
+                    eye,
+                    fov_deg,
+                    state::SynthwaveRacerCamera::OutRunPixel,
+                    0.9,
+                    0.5,
+                    0.4,
+                );
+                queue.write_buffer(&racer_buf, 0, bytemuck::cast_slice(&[rp_params]));
+
+                let color_tex = device.create_texture(&TextureDescriptor {
+                    label: Some("Racer Pixel Perf Color"),
+                    size: Extent3d {
+                        width: bw,
+                        height: bh,
+                        depth_or_array_layers: 1,
+                    },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: TextureDimension::D2,
+                    format: color_format,
+                    usage: TextureUsages::RENDER_ATTACHMENT,
+                    view_formats: &[],
+                });
+                let color_view = color_tex.create_view(&TextureViewDescriptor::default());
+                let qs = device.create_query_set(&QuerySetDescriptor {
+                    label: Some("Racer Pixel Perf QS"),
+                    ty: QueryType::Timestamp,
+                    count: 2,
+                });
+                let res_buf = device.create_buffer(&BufferDescriptor {
+                    label: Some("Racer Pixel Perf Resolve"),
+                    size: 16,
+                    usage: BufferUsages::QUERY_RESOLVE | BufferUsages::COPY_SRC,
+                    mapped_at_creation: false,
+                });
+                let ts_read_buf = device.create_buffer(&BufferDescriptor {
+                    label: Some("Racer Pixel Perf Read"),
+                    size: 16,
+                    usage: BufferUsages::MAP_READ | BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                });
+                let period = queue.get_timestamp_period();
+                let iters = 10;
+                let mut sum_ms = 0.0_f32;
+                for _ in 0..iters {
+                    let mut enc =
+                        device.create_command_encoder(&CommandEncoderDescriptor::default());
+                    {
+                        let mut pp = enc.begin_render_pass(&RenderPassDescriptor {
+                            label: Some("Racer Pixel Perf Pass"),
+                            color_attachments: &[Some(RenderPassColorAttachment {
+                                view: &color_view,
+                                resolve_target: None,
+                                ops: Operations {
+                                    load: LoadOp::Clear(Color::BLACK),
+                                    store: StoreOp::Store,
+                                },
+                                depth_slice: None,
+                            })],
+                            depth_stencil_attachment: None,
+                            timestamp_writes: Some(RenderPassTimestampWrites {
+                                query_set: &qs,
+                                beginning_of_pass_write_index: Some(0),
+                                end_of_pass_write_index: Some(1),
+                            }),
+                            occlusion_query_set: None,
+                            multiview_mask: None,
+                        });
+                        pp.set_pipeline(&pixel_pipe);
+                        pp.set_bind_group(0, &audio_bg, &[]);
+                        pp.set_bind_group(1, &cam_bg, &[]);
+                        pp.set_bind_group(2, &racer_bg, &[]);
+                        pp.draw(0..3, 0..1);
+                    }
+                    enc.resolve_query_set(&qs, 0..2, &res_buf, 0);
+                    enc.copy_buffer_to_buffer(&res_buf, 0, &ts_read_buf, 0, 16);
+                    queue.submit(Some(enc.finish()));
+                    let _ = device.poll(PollType::Wait {
+                        submission_index: None,
+                        timeout: None,
+                    });
+                    let slice = ts_read_buf.slice(..);
+                    let (tx, rx) = std::sync::mpsc::channel();
+                    slice.map_async(MapMode::Read, move |r| tx.send(r).unwrap());
+                    let _ = device.poll(PollType::Wait {
+                        submission_index: None,
+                        timeout: None,
+                    });
+                    rx.recv().unwrap().unwrap();
+                    let data = slice.get_mapped_range().unwrap();
+                    let s = u64::from_le_bytes(data[0..8].try_into().unwrap());
+                    let e = u64::from_le_bytes(data[8..16].try_into().unwrap());
+                    drop(data);
+                    ts_read_buf.unmap();
+                    if e > s {
+                        sum_ms += ((e - s) as f32 * period) / 1_000_000.0;
+                    }
+                }
+                let avg_ms = sum_ms / iters as f32;
+                println!("Synthwave Racer OutRunPixel 1280x720 GPU 1-pass render: {avg_ms:.3} ms");
             }
         }
 

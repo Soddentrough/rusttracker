@@ -1438,8 +1438,8 @@ fn test_gamepad_l2_r2_scrub_no_hud_collision_and_l3_r3_bindings() {
     }
     let shared_wgsl = total_wgsl - standalone_wgsl;
     assert_eq!(shared_wgsl, 2);
-    assert_eq!(standalone_wgsl, 35);
-    assert_eq!(total_wgsl, 37);
+    assert_eq!(standalone_wgsl, 38);
+    assert_eq!(total_wgsl, 40);
 
     let vis_count = crate::state::VISUALIZERS.len();
     let vis_review = include_str!("../VIS_REVIEW.md");
@@ -1832,8 +1832,8 @@ fn test_visualizer_variant_cycling_touch_and_controller_stick() {
     assert!(state.cycle_visualizer_variant(false));
     assert_eq!(state.racer_camera, SynthwaveRacerCamera::Chase);
     assert!(state.cycle_visualizer_variant(false));
-    assert_eq!(state.racer_camera, SynthwaveRacerCamera::Helicopter);
-    assert_eq!(state.osd_text.as_deref(), Some("Camera: Helicopter Orbit"));
+    assert_eq!(state.racer_camera, SynthwaveRacerCamera::OutRunPixel);
+    assert_eq!(state.osd_text.as_deref(), Some("Camera: OutRun Pixel"));
 
     // 3. Forward & backward Flip-Disc pattern cycling (ID 32)
     state.visualizer_mode = 32;

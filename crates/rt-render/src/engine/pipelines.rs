@@ -33,7 +33,22 @@ impl VulkanEngine {
                 source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Borrowed(source.as_str())),
             });
 
-        let (layout, vertex_buffers, primitive, vs_entry) = if vis_def.id == 20 {
+        let (layout, vertex_buffers, primitive, vs_entry) = if vis_def.id == 14 {
+            (
+                &self.racer_pipeline_layout,
+                vec![Some(Vertex::desc())],
+                wgpu::PrimitiveState {
+                    topology: wgpu::PrimitiveTopology::TriangleList,
+                    strip_index_format: None,
+                    front_face: wgpu::FrontFace::Ccw,
+                    cull_mode: None,
+                    polygon_mode: wgpu::PolygonMode::Fill,
+                    unclipped_depth: false,
+                    conservative: false,
+                },
+                "vs_main_3d",
+            )
+        } else if vis_def.id == 20 {
             (
                 &self._biolum_render_pipeline_layout,
                 vec![Some(Vertex::desc())],
@@ -141,6 +156,11 @@ impl VulkanEngine {
             }
         };
 
+        let target_format = if vis_def.id == 14 {
+            wgpu::TextureFormat::Rgba16Float
+        } else {
+            self.config.format
+        };
         let pipeline = self
             .device
             .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -156,7 +176,7 @@ impl VulkanEngine {
                     module: &shader,
                     entry_point: Some("fs_main"),
                     targets: &[Some(wgpu::ColorTargetState {
-                        format: self.config.format,
+                        format: target_format,
                         blend: Some(if vis_def.id == 4 || vis_def.id == 20 {
                             wgpu::BlendState {
                                 color: wgpu::BlendComponent {
@@ -211,7 +231,61 @@ impl VulkanEngine {
             });
         } else {
             self.render_pipelines[i] = Some(pipeline);
-            if vis_def.id == 13 {
+            if vis_def.id == 14 {
+                let scope_rival = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
+                let rival_pipe =
+                    self.device
+                        .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                            label: Some("Racer Rival Render Pipeline"),
+                            layout: Some(&self.racer_pipeline_layout),
+                            vertex: wgpu::VertexState {
+                                module: &shader,
+                                entry_point: Some("vs_main_rival"),
+                                buffers: &[Some(Vertex::desc())],
+                                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                            },
+                            fragment: Some(wgpu::FragmentState {
+                                module: &shader,
+                                entry_point: Some("fs_main"),
+                                targets: &[Some(wgpu::ColorTargetState {
+                                    format: wgpu::TextureFormat::Rgba16Float,
+                                    blend: Some(wgpu::BlendState::REPLACE),
+                                    write_mask: wgpu::ColorWrites::ALL,
+                                })],
+                                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                            }),
+                            primitive: wgpu::PrimitiveState {
+                                topology: wgpu::PrimitiveTopology::TriangleList,
+                                strip_index_format: None,
+                                front_face: wgpu::FrontFace::Ccw,
+                                cull_mode: None,
+                                polygon_mode: wgpu::PolygonMode::Fill,
+                                unclipped_depth: false,
+                                conservative: false,
+                            },
+                            depth_stencil: Some(wgpu::DepthStencilState {
+                                format: wgpu::TextureFormat::Depth32Float,
+                                depth_write_enabled: Some(true),
+                                depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                                stencil: wgpu::StencilState::default(),
+                                bias: wgpu::DepthBiasState::default(),
+                            }),
+                            multisample: wgpu::MultisampleState::default(),
+                            multiview_mask: None,
+                            cache: self.pipeline_cache.as_ref(),
+                        });
+                let rival_err = scope_rival.pop();
+                let _ = self.device.poll(wgpu::PollType::Wait {
+                    submission_index: None,
+                    timeout: None,
+                });
+                if let Some(error) = pollster::block_on(rival_err) {
+                    eprintln!("Racer rival pipeline validation error: {:?}", error);
+                    self.racer_rival_pipeline = None;
+                } else {
+                    self.racer_rival_pipeline = Some(rival_pipe);
+                }
+            } else if vis_def.id == 13 {
                 let lp = self
                     .device
                     .create_render_pipeline(&wgpu::RenderPipelineDescriptor {

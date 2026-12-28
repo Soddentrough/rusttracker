@@ -350,12 +350,17 @@ impl VulkanEngine {
             ) {
                 // Adapt FOV when aspect ratio is square or portrait (< 1.0) so 3D scenes fit without horizontal clipping
                 let is_room_vis = state.visualizer_mode == 31;
+                let racer_time = wrap_host_phase_time(self.play_time);
                 let racer_cam = if state.visualizer_mode == 14 {
-                    Some(types::compute_synthwave_racer_camera(
-                        self.play_time as f32,
+                    let (eye, target, up, base_cam_fov) = types::compute_synthwave_racer_camera(
+                        racer_time,
                         aspect,
                         state.racer_camera,
-                    ))
+                    );
+                    let fov_surge = (self.last_racer_params.car_wheels[3] * 3.8
+                        + self.last_racer_params.audio_bands[1] * 2.2)
+                        .clamp(0.0, 5.5);
+                    Some((eye, target, up, base_cam_fov + fov_surge))
                 } else {
                     None
                 };
@@ -434,6 +439,16 @@ impl VulkanEngine {
                     0,
                     bytemuck::cast_slice(&[camera_uniforms]),
                 );
+                if let Some((eye, _, _, fov_deg)) = racer_cam {
+                    self.last_racer_params.cam_pos = [eye.x, eye.y, eye.z, fov_deg];
+                    self.last_racer_params.flags[0] = racer_time;
+                    self.last_racer_params.flags[1] = state.racer_camera as u32 as f32;
+                    self.queue.write_buffer(
+                        &self.racer_params_buffer,
+                        0,
+                        bytemuck::cast_slice(&[self.last_racer_params]),
+                    );
+                }
             }
 
             if is_video_active && let Some(vs) = &mut self.video_state {
@@ -903,6 +918,235 @@ impl VulkanEngine {
             let mode_idx = state
                 .current_visualizer_idx
                 .min(self.render_pipelines.len() - 1);
+            if vis_def.id == 14
+                && state.racer_camera == crate::state::SynthwaveRacerCamera::OutRunPixel
+            {
+                let mut pixel_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("Racer OutRun Pixel Pass"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &view,
+                        resolve_target: None,
+                        depth_slice: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(APP_DEFAULT_BG_CLEAR_COLOR),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: None,
+                    timestamp_writes: active_query_set.map(|qs| wgpu::RenderPassTimestampWrites {
+                        query_set: qs,
+                        beginning_of_pass_write_index: Some(4),
+                        end_of_pass_write_index: Some(5),
+                    }),
+                    occlusion_query_set: None,
+                    multiview_mask: None,
+                });
+                pixel_pass.set_viewport(vp_x, vp_y, vp_w, vp_h, 0.0, 1.0);
+                pixel_pass.set_scissor_rect(vp_x as u32, vp_y as u32, vp_w as u32, vp_h as u32);
+                pixel_pass.set_pipeline(&self.synthwave_pixel_pipeline);
+                pixel_pass.set_bind_group(0, &self.uniform_bind_group, &[]);
+                pixel_pass.set_bind_group(1, &self.camera_bind_group, &[]);
+                pixel_pass.set_bind_group(2, &self.racer_bind_group, &[]);
+                pixel_pass.draw(0..3, 0..1);
+            } else if vis_def.id == 14 {
+                // 5-pass HDR + additive FX + half-res bloom + composite pipeline
+                {
+                    let mut racer_hdr_pass =
+                        encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                            label: Some("Racer HDR 3D Pass"),
+                            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                                view: &self.racer_hdr_view,
+                                resolve_target: None,
+                                depth_slice: None,
+                                ops: wgpu::Operations {
+                                    load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                                    store: wgpu::StoreOp::Store,
+                                },
+                            })],
+                            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                                view: &self.depth_texture_view,
+                                depth_ops: Some(wgpu::Operations {
+                                    load: wgpu::LoadOp::Clear(1.0),
+                                    store: wgpu::StoreOp::Store,
+                                }),
+                                stencil_ops: None,
+                            }),
+                            timestamp_writes: active_query_set.map(|qs| {
+                                wgpu::RenderPassTimestampWrites {
+                                    query_set: qs,
+                                    beginning_of_pass_write_index: Some(4),
+                                    end_of_pass_write_index: None,
+                                }
+                            }),
+                            occlusion_query_set: None,
+                            multiview_mask: None,
+                        });
+
+                    racer_hdr_pass.set_viewport(vp_x, vp_y, vp_w, vp_h, 0.0, 1.0);
+                    racer_hdr_pass.set_scissor_rect(
+                        vp_x as u32,
+                        vp_y as u32,
+                        vp_w as u32,
+                        vp_h as u32,
+                    );
+
+                    // Sky
+                    racer_hdr_pass.set_pipeline(&self.synthwave_sky_pipeline);
+                    racer_hdr_pass.set_bind_group(0, &self.uniform_bind_group, &[]);
+                    racer_hdr_pass.set_bind_group(1, &self.camera_bind_group, &[]);
+                    racer_hdr_pass.set_bind_group(2, &self.racer_bind_group, &[]);
+                    racer_hdr_pass.draw(0..3, 0..1);
+
+                    // Player car + highway + scenery
+                    if let Some(vis_pipeline) = self.render_pipelines[mode_idx].as_ref() {
+                        racer_hdr_pass.set_pipeline(vis_pipeline);
+                    }
+                    racer_hdr_pass.set_bind_group(0, &self.uniform_bind_group, &[]);
+                    racer_hdr_pass.set_bind_group(1, &self.camera_bind_group, &[]);
+                    racer_hdr_pass.set_bind_group(2, &self.racer_bind_group, &[]);
+                    if let crate::state::PipelineType::Mesh3D {
+                        geometry,
+                        instances,
+                    } = &vis_def.pipeline_type
+                        && let Some(mesh) = self.mesh_registry.get(geometry)
+                    {
+                        racer_hdr_pass.set_vertex_buffer(0, mesh.vertex_buffer.slice(..));
+                        racer_hdr_pass.set_index_buffer(
+                            mesh.index_buffer.slice(..),
+                            wgpu::IndexFormat::Uint32,
+                        );
+                        racer_hdr_pass.draw_indexed(0..mesh.index_count, 0, 0..*instances);
+                    }
+
+                    // Rival coupes
+                    if let Some(rival_pipe) = &self.racer_rival_pipeline {
+                        racer_hdr_pass.set_pipeline(rival_pipe);
+                        racer_hdr_pass.set_bind_group(0, &self.uniform_bind_group, &[]);
+                        racer_hdr_pass.set_bind_group(1, &self.camera_bind_group, &[]);
+                        racer_hdr_pass.set_bind_group(2, &self.racer_bind_group, &[]);
+                        racer_hdr_pass.set_vertex_buffer(
+                            0,
+                            self.racer_rival_mesh.vertex_buffer.slice(..),
+                        );
+                        racer_hdr_pass.set_index_buffer(
+                            self.racer_rival_mesh.index_buffer.slice(..),
+                            wgpu::IndexFormat::Uint32,
+                        );
+                        racer_hdr_pass.draw_indexed(
+                            0..self.racer_rival_mesh.index_count,
+                            0,
+                            0..RACER_RIVAL_COUNT as u32,
+                        );
+                    }
+
+                    // Additive HDR FX quads
+                    racer_hdr_pass.set_pipeline(&self.racer_fx_pipeline);
+                    racer_hdr_pass.set_bind_group(0, &self.uniform_bind_group, &[]);
+                    racer_hdr_pass.set_bind_group(1, &self.camera_bind_group, &[]);
+                    racer_hdr_pass.set_bind_group(2, &self.racer_bind_group, &[]);
+                    racer_hdr_pass.draw(0..6, 0..RACER_FX_INSTANCE_COUNT);
+                }
+
+                // Pass 2: Bloom Extract + H
+                {
+                    let mut bp = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                        label: Some("Racer Bloom Extract+H"),
+                        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                            view: &self.racer_bloom_a_view,
+                            resolve_target: None,
+                            depth_slice: None,
+                            ops: wgpu::Operations {
+                                load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                                store: wgpu::StoreOp::Store,
+                            },
+                        })],
+                        depth_stencil_attachment: None,
+                        timestamp_writes: None,
+                        occlusion_query_set: None,
+                        multiview_mask: None,
+                    });
+                    bp.set_pipeline(&self.racer_bloom_extract_h_pipeline);
+                    bp.set_bind_group(0, &self.racer_post_bg_extract, &[]);
+                    bp.draw(0..3, 0..1);
+                }
+
+                // Pass 3: Bloom V
+                {
+                    let mut bp = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                        label: Some("Racer Bloom V"),
+                        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                            view: &self.racer_bloom_b_view,
+                            resolve_target: None,
+                            depth_slice: None,
+                            ops: wgpu::Operations {
+                                load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                                store: wgpu::StoreOp::Store,
+                            },
+                        })],
+                        depth_stencil_attachment: None,
+                        timestamp_writes: None,
+                        occlusion_query_set: None,
+                        multiview_mask: None,
+                    });
+                    bp.set_pipeline(&self.racer_bloom_v_pipeline);
+                    bp.set_bind_group(0, &self.racer_post_bg_v, &[]);
+                    bp.draw(0..3, 0..1);
+                }
+
+                // Pass 4: Bloom H2
+                {
+                    let mut bp = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                        label: Some("Racer Bloom H2"),
+                        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                            view: &self.racer_bloom_a_view,
+                            resolve_target: None,
+                            depth_slice: None,
+                            ops: wgpu::Operations {
+                                load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                                store: wgpu::StoreOp::Store,
+                            },
+                        })],
+                        depth_stencil_attachment: None,
+                        timestamp_writes: None,
+                        occlusion_query_set: None,
+                        multiview_mask: None,
+                    });
+                    bp.set_pipeline(&self.racer_bloom_h2_pipeline);
+                    bp.set_bind_group(0, &self.racer_post_bg_h2, &[]);
+                    bp.draw(0..3, 0..1);
+                }
+
+                // Pass 5: Composite onto swapchain
+                {
+                    let mut comp = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                        label: Some("Racer Composite Pass"),
+                        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                            view: &view,
+                            resolve_target: None,
+                            depth_slice: None,
+                            ops: wgpu::Operations {
+                                load: wgpu::LoadOp::Clear(APP_DEFAULT_BG_CLEAR_COLOR),
+                                store: wgpu::StoreOp::Store,
+                            },
+                        })],
+                        depth_stencil_attachment: None,
+                        timestamp_writes: active_query_set.map(|qs| {
+                            wgpu::RenderPassTimestampWrites {
+                                query_set: qs,
+                                beginning_of_pass_write_index: None,
+                                end_of_pass_write_index: Some(5),
+                            }
+                        }),
+                        occlusion_query_set: None,
+                        multiview_mask: None,
+                    });
+                    comp.set_viewport(0.0, 0.0, w, h, 0.0, 1.0);
+                    comp.set_scissor_rect(vp_x as u32, vp_y as u32, vp_w as u32, vp_h as u32);
+                    comp.set_pipeline(&self.racer_composite_pipeline);
+                    comp.set_bind_group(0, &self.racer_post_bg_composite, &[]);
+                    comp.draw(0..3, 0..1);
+                }
+            } else {
             let mut render_pass_3d = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("3D Visualizer Render Pass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -958,11 +1202,6 @@ impl VulkanEngine {
                     );
                     render_pass_3d.draw_indexed(0..self.biolum_ocean_index_count, 0, 0..1);
                 }
-            } else if vis_def.id == 14 {
-                render_pass_3d.set_pipeline(&self.synthwave_sky_pipeline);
-                render_pass_3d.set_bind_group(0, &self.uniform_bind_group, &[]);
-                render_pass_3d.set_bind_group(1, &self.camera_bind_group, &[]);
-                render_pass_3d.draw(0..3, 0..1);
             } else if vis_def.id == 19 {
                 render_pass_3d.set_pipeline(&self.vumeters_bg_pipeline);
                 render_pass_3d.set_bind_group(0, &self.uniform_bind_group, &[]);
@@ -1028,6 +1267,7 @@ impl VulkanEngine {
                     );
                     render_pass_3d.draw_indexed(0..self.lamp_index_count, 0, 0..16);
                 }
+            }
             }
         }
 

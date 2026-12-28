@@ -8,6 +8,7 @@ mod flip_disc;
 mod fluid_score;
 mod meshes;
 mod pipelines;
+mod racer;
 mod render;
 mod splash;
 mod types;
@@ -19,8 +20,9 @@ pub use fluid_score::*;
 pub(crate) use meshes::generate_vumeter_rack_mesh;
 pub use meshes::{
     generate_biolum_ocean_mesh, generate_glass_lyrics_mesh, generate_lamp_mesh,
-    generate_neon_room_mesh, generate_synthwave_racer_mesh,
+    generate_neon_room_mesh, generate_synthwave_racer_mesh, generate_synthwave_racer_rival_mesh,
 };
+pub use racer::*;
 pub(crate) use splash::{SplashCache, StatsDisplayCache};
 pub use types::*;
 
@@ -217,6 +219,28 @@ pub struct VulkanEngine {
     biolum_bg_pipeline: Option<wgpu::RenderPipeline>,
     biolum_ocean_pipeline: Option<wgpu::RenderPipeline>,
     synthwave_sky_pipeline: wgpu::RenderPipeline,
+    synthwave_pixel_pipeline: wgpu::RenderPipeline,
+    racer_sim: RacerSimState,
+    last_racer_params: RacerParams,
+    racer_params_buffer: wgpu::Buffer,
+    racer_bind_group: wgpu::BindGroup,
+    racer_pipeline_layout: wgpu::PipelineLayout,
+    racer_rival_mesh: MeshBuffers,
+    racer_rival_pipeline: Option<wgpu::RenderPipeline>,
+    racer_fx_pipeline: wgpu::RenderPipeline,
+    racer_hdr_view: wgpu::TextureView,
+    racer_bloom_a_view: wgpu::TextureView,
+    racer_bloom_b_view: wgpu::TextureView,
+    racer_post_bgl: wgpu::BindGroupLayout,
+    racer_post_sampler: wgpu::Sampler,
+    racer_post_bg_extract: wgpu::BindGroup,
+    racer_post_bg_v: wgpu::BindGroup,
+    racer_post_bg_h2: wgpu::BindGroup,
+    racer_post_bg_composite: wgpu::BindGroup,
+    racer_bloom_extract_h_pipeline: wgpu::RenderPipeline,
+    racer_bloom_v_pipeline: wgpu::RenderPipeline,
+    racer_bloom_h2_pipeline: wgpu::RenderPipeline,
+    racer_composite_pipeline: wgpu::RenderPipeline,
     vumeters_bg_pipeline: wgpu::RenderPipeline,
 
     pending_uniforms: Option<AudioUniforms>,
@@ -1310,6 +1334,80 @@ impl VulkanEngine {
             cache: pipeline_cache_ref,
         });
 
+        let racer_bind_group_layout =
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("Racer Params Bind Group Layout"),
+                entries: &[wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                }],
+            });
+
+        let racer_pipeline_layout =
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("Racer 3D Pipeline Layout"),
+                bind_group_layouts: &[
+                    Some(&bind_group_layout),
+                    Some(&camera_bind_group_layout),
+                    Some(&racer_bind_group_layout),
+                ],
+                immediate_size: 0,
+            });
+
+        let racer_sim = RacerSimState::default();
+        let last_racer_params = RacerParams::default();
+        let racer_params_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Racer Params Uniform Buffer"),
+            size: std::mem::size_of::<RacerParams>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        queue.write_buffer(
+            &racer_params_buffer,
+            0,
+            bytemuck::cast_slice(&[last_racer_params]),
+        );
+
+        let racer_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Racer Params Bind Group"),
+            layout: &racer_bind_group_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: racer_params_buffer.as_entire_binding(),
+            }],
+        });
+
+        let (rival_verts, rival_inds) = generate_synthwave_racer_rival_mesh();
+        let rival_v_cap = (rival_verts.len() * std::mem::size_of::<Vertex>()).max(64) as u64;
+        let rival_i_cap = (rival_inds.len() * std::mem::size_of::<u32>()).max(64) as u64;
+        let rival_vbuf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Racer Rival Vertex Buffer"),
+            size: rival_v_cap,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        queue.write_buffer(&rival_vbuf, 0, bytemuck::cast_slice(&rival_verts));
+        let rival_ibuf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Racer Rival Index Buffer"),
+            size: rival_i_cap,
+            usage: wgpu::BufferUsages::INDEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        queue.write_buffer(&rival_ibuf, 0, bytemuck::cast_slice(&rival_inds));
+        let racer_rival_mesh = MeshBuffers {
+            vertex_buffer: rival_vbuf,
+            index_buffer: rival_ibuf,
+            vertex_capacity: rival_v_cap,
+            index_capacity: rival_i_cap,
+            index_count: rival_inds.len() as u32,
+        };
+
         let synthwave_sky_shader_src = resolve_shader_includes(include_str!(
             "../../../../src/shaders/vis_synthwave_racer_sky.wgsl"
         ));
@@ -1321,7 +1419,7 @@ impl VulkanEngine {
         let synthwave_sky_pipeline =
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some("Synthwave Sky Pipeline"),
-                layout: Some(&render_pipeline_layout_3d),
+                layout: Some(&racer_pipeline_layout),
                 vertex: wgpu::VertexState {
                     module: &synthwave_sky_shader,
                     entry_point: Some("vs_main"),
@@ -1332,7 +1430,7 @@ impl VulkanEngine {
                     module: &synthwave_sky_shader,
                     entry_point: Some("fs_main"),
                     targets: &[Some(wgpu::ColorTargetState {
-                        format: config.format,
+                        format: wgpu::TextureFormat::Rgba16Float,
                         blend: Some(wgpu::BlendState::REPLACE),
                         write_mask: wgpu::ColorWrites::ALL,
                     })],
@@ -1358,6 +1456,246 @@ impl VulkanEngine {
                 multiview_mask: None,
                 cache: pipeline_cache_ref,
             });
+
+        let synthwave_pixel_shader_src = resolve_shader_includes(include_str!(
+            "../../../../src/shaders/vis_synthwave_racer_pixel.wgsl"
+        ));
+        let synthwave_pixel_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("Synthwave OutRun Pixel Shader"),
+            source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Owned(synthwave_pixel_shader_src)),
+        });
+
+        let synthwave_pixel_pipeline =
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("Synthwave OutRun Pixel Pipeline"),
+                layout: Some(&racer_pipeline_layout),
+                vertex: wgpu::VertexState {
+                    module: &synthwave_pixel_shader,
+                    entry_point: Some("vs_main"),
+                    buffers: &[],
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &synthwave_pixel_shader,
+                    entry_point: Some("fs_main"),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: config.format,
+                        blend: Some(wgpu::BlendState::REPLACE),
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                }),
+                primitive: wgpu::PrimitiveState {
+                    topology: wgpu::PrimitiveTopology::TriangleList,
+                    strip_index_format: None,
+                    front_face: wgpu::FrontFace::Ccw,
+                    cull_mode: None,
+                    polygon_mode: wgpu::PolygonMode::Fill,
+                    unclipped_depth: false,
+                    conservative: false,
+                },
+                depth_stencil: None,
+                multisample: wgpu::MultisampleState::default(),
+                multiview_mask: None,
+                cache: pipeline_cache_ref,
+            });
+
+        let racer_fx_shader_src = resolve_shader_includes(include_str!(
+            "../../../../src/shaders/vis_synthwave_racer_fx.wgsl"
+        ));
+        let racer_fx_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("Synthwave Racer FX Shader"),
+            source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Owned(racer_fx_shader_src)),
+        });
+
+        let racer_fx_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("Synthwave Racer Additive FX Pipeline"),
+            layout: Some(&racer_pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &racer_fx_shader,
+                entry_point: Some("vs_fx"),
+                buffers: &[],
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &racer_fx_shader,
+                entry_point: Some("fs_fx"),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: wgpu::TextureFormat::Rgba16Float,
+                    blend: Some(wgpu::BlendState {
+                        color: wgpu::BlendComponent {
+                            src_factor: wgpu::BlendFactor::One,
+                            dst_factor: wgpu::BlendFactor::One,
+                            operation: wgpu::BlendOperation::Add,
+                        },
+                        alpha: wgpu::BlendComponent::OVER,
+                    }),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                strip_index_format: None,
+                front_face: wgpu::FrontFace::Ccw,
+                cull_mode: None,
+                polygon_mode: wgpu::PolygonMode::Fill,
+                unclipped_depth: false,
+                conservative: false,
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: wgpu::TextureFormat::Depth32Float,
+                depth_write_enabled: Some(false),
+                depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                stencil: wgpu::StencilState::default(),
+                bias: wgpu::DepthBiasState::default(),
+            }),
+            multisample: wgpu::MultisampleState::default(),
+            multiview_mask: None,
+            cache: pipeline_cache_ref,
+        });
+
+        let racer_post_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("Racer Post Bind Group Layout"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+            ],
+        });
+
+        let racer_post_pipeline_layout =
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("Racer Post Pipeline Layout"),
+                bind_group_layouts: &[Some(&racer_post_bgl)],
+                immediate_size: 0,
+            });
+
+        let racer_post_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("Racer Post Linear Sampler"),
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            address_mode_w: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Nearest,
+            ..Default::default()
+        });
+
+        let racer_post_shader_src = resolve_shader_includes(include_str!(
+            "../../../../src/shaders/vis_synthwave_racer_post.wgsl"
+        ));
+        let racer_post_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("Synthwave Racer Post Shader"),
+            source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Owned(racer_post_shader_src)),
+        });
+
+        let make_racer_post_pipe = |label: &str, fs_entry: &str, format: wgpu::TextureFormat| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(label),
+                layout: Some(&racer_post_pipeline_layout),
+                vertex: wgpu::VertexState {
+                    module: &racer_post_shader,
+                    entry_point: Some("vs_post"),
+                    buffers: &[],
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &racer_post_shader,
+                    entry_point: Some(fs_entry),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format,
+                        blend: Some(wgpu::BlendState::REPLACE),
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                }),
+                primitive: wgpu::PrimitiveState {
+                    topology: wgpu::PrimitiveTopology::TriangleList,
+                    strip_index_format: None,
+                    front_face: wgpu::FrontFace::Ccw,
+                    cull_mode: None,
+                    polygon_mode: wgpu::PolygonMode::Fill,
+                    unclipped_depth: false,
+                    conservative: false,
+                },
+                depth_stencil: None,
+                multisample: wgpu::MultisampleState::default(),
+                multiview_mask: None,
+                cache: pipeline_cache_ref,
+            })
+        };
+
+        let racer_bloom_extract_h_pipeline = make_racer_post_pipe(
+            "Racer Bloom Extract+H Pipeline",
+            "fs_bloom_extract_h",
+            wgpu::TextureFormat::Rgba16Float,
+        );
+        let racer_bloom_v_pipeline = make_racer_post_pipe(
+            "Racer Bloom V Pipeline",
+            "fs_bloom_v",
+            wgpu::TextureFormat::Rgba16Float,
+        );
+        let racer_bloom_h2_pipeline = make_racer_post_pipe(
+            "Racer Bloom H2 Pipeline",
+            "fs_bloom_h2",
+            wgpu::TextureFormat::Rgba16Float,
+        );
+        let racer_composite_pipeline = make_racer_post_pipe(
+            "Racer Composite Pipeline",
+            "fs_composite",
+            config.format,
+        );
+
+        let (
+            racer_hdr_view,
+            racer_bloom_a_view,
+            racer_bloom_b_view,
+            racer_post_bg_extract,
+            racer_post_bg_v,
+            racer_post_bg_h2,
+            racer_post_bg_composite,
+        ) = Self::create_racer_targets_and_bgs(
+            &device,
+            config.width,
+            config.height,
+            &racer_post_bgl,
+            &racer_post_sampler,
+            &racer_params_buffer,
+        );
 
         let vumeters_bg_shader_src =
             resolve_shader_includes(include_str!("../../../../src/shaders/vis_vumeters_bg.wgsl"));
@@ -3387,6 +3725,28 @@ impl VulkanEngine {
             biolum_bg_pipeline: None,
             biolum_ocean_pipeline: None,
             synthwave_sky_pipeline,
+            synthwave_pixel_pipeline,
+            racer_sim,
+            last_racer_params,
+            racer_params_buffer,
+            racer_bind_group,
+            racer_pipeline_layout,
+            racer_rival_mesh,
+            racer_rival_pipeline: None,
+            racer_fx_pipeline,
+            racer_hdr_view,
+            racer_bloom_a_view,
+            racer_bloom_b_view,
+            racer_post_bgl,
+            racer_post_sampler,
+            racer_post_bg_extract,
+            racer_post_bg_v,
+            racer_post_bg_h2,
+            racer_post_bg_composite,
+            racer_bloom_extract_h_pipeline,
+            racer_bloom_v_pipeline,
+            racer_bloom_h2_pipeline,
+            racer_composite_pipeline,
             vumeters_bg_pipeline,
 
             pending_uniforms: None,
@@ -3439,6 +3799,92 @@ impl VulkanEngine {
         engine
     }
 
+    fn create_racer_targets_and_bgs(
+        device: &wgpu::Device,
+        width: u32,
+        height: u32,
+        post_bgl: &wgpu::BindGroupLayout,
+        sampler: &wgpu::Sampler,
+        params_buffer: &wgpu::Buffer,
+    ) -> (
+        wgpu::TextureView,
+        wgpu::TextureView,
+        wgpu::TextureView,
+        wgpu::BindGroup,
+        wgpu::BindGroup,
+        wgpu::BindGroup,
+        wgpu::BindGroup,
+    ) {
+        let w = width.max(1);
+        let h = height.max(1);
+        let hw = (w / 2).max(1);
+        let hh = (h / 2).max(1);
+
+        let make_rt = |label: &str, tw: u32, th: u32| {
+            device
+                .create_texture(&wgpu::TextureDescriptor {
+                    label: Some(label),
+                    size: wgpu::Extent3d {
+                        width: tw,
+                        height: th,
+                        depth_or_array_layers: 1,
+                    },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: wgpu::TextureFormat::Rgba16Float,
+                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                        | wgpu::TextureUsages::TEXTURE_BINDING,
+                    view_formats: &[],
+                })
+                .create_view(&wgpu::TextureViewDescriptor::default())
+        };
+
+        let hdr_view = make_rt("Racer HDR Color Target", w, h);
+        let bloom_a_view = make_rt("Racer Bloom A Target", hw, hh);
+        let bloom_b_view = make_rt("Racer Bloom B Target", hw, hh);
+
+        let make_bg = |label: &str, src: &wgpu::TextureView, bloom: &wgpu::TextureView| {
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some(label),
+                layout: post_bgl,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(src),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::TextureView(bloom),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: wgpu::BindingResource::Sampler(sampler),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 3,
+                        resource: params_buffer.as_entire_binding(),
+                    },
+                ],
+            })
+        };
+
+        let bg_extract = make_bg("Racer Post BG Extract+H", &hdr_view, &hdr_view);
+        let bg_v = make_bg("Racer Post BG V", &bloom_a_view, &hdr_view);
+        let bg_h2 = make_bg("Racer Post BG H2", &bloom_b_view, &hdr_view);
+        let bg_composite = make_bg("Racer Post BG Composite", &hdr_view, &bloom_a_view);
+
+        (
+            hdr_view,
+            bloom_a_view,
+            bloom_b_view,
+            bg_extract,
+            bg_v,
+            bg_h2,
+            bg_composite,
+        )
+    }
+
     pub fn resize(&mut self, new_size: winit::dpi::PhysicalSize<u32>) {
         if new_size.width > 0 && new_size.height > 0 {
             self.size = new_size;
@@ -3464,6 +3910,30 @@ impl VulkanEngine {
             });
             self.depth_texture_view =
                 depth_texture.create_view(&wgpu::TextureViewDescriptor::default());
+
+            let (
+                racer_hdr_view,
+                racer_bloom_a_view,
+                racer_bloom_b_view,
+                racer_post_bg_extract,
+                racer_post_bg_v,
+                racer_post_bg_h2,
+                racer_post_bg_composite,
+            ) = Self::create_racer_targets_and_bgs(
+                &self.device,
+                self.config.width,
+                self.config.height,
+                &self.racer_post_bgl,
+                &self.racer_post_sampler,
+                &self.racer_params_buffer,
+            );
+            self.racer_hdr_view = racer_hdr_view;
+            self.racer_bloom_a_view = racer_bloom_a_view;
+            self.racer_bloom_b_view = racer_bloom_b_view;
+            self.racer_post_bg_extract = racer_post_bg_extract;
+            self.racer_post_bg_v = racer_post_bg_v;
+            self.racer_post_bg_h2 = racer_post_bg_h2;
+            self.racer_post_bg_composite = racer_post_bg_composite;
         }
     }
 

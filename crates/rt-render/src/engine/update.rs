@@ -161,6 +161,8 @@ impl VulkanEngine {
             _pad3: if state.ferrofluid_pool_mode { 1.0 } else { 0.0 },
             vis_variant: if state.visualizer_mode == 29 {
                 state.canyon_mode.as_u32()
+            } else if state.visualizer_mode == 14 {
+                state.racer_camera as u32
             } else {
                 0
             },
@@ -544,6 +546,31 @@ impl VulkanEngine {
         }
 
         let vis_def = &crate::state::VISUALIZERS[state.current_visualizer_idx];
+        if vis_def.id == 14 {
+            let lr_pair = Self::extract_stereo_lr_pair(state);
+            let (eye, _target, _up, fov_deg) = compute_synthwave_racer_camera(
+                uniforms.smooth_time,
+                self.last_aspect_ratio,
+                state.racer_camera,
+            );
+            let params = self.racer_sim.step(
+                &state.spectrum_data,
+                lr_pair,
+                state.bpm,
+                frame_dt,
+                !state.is_paused && !state.track_ended,
+                uniforms.smooth_time,
+                state.racer_camera,
+                eye,
+                fov_deg,
+            );
+            self.last_racer_params = params;
+            self.queue.write_buffer(
+                &self.racer_params_buffer,
+                0,
+                bytemuck::cast_slice(&[params]),
+            );
+        }
         if vis_def.id == 32 {
             let lr_pair = Self::extract_stereo_lr_pair(state);
             let (fd_params, substeps) = self.flip_disc_sim.step(

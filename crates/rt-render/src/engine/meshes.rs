@@ -2064,7 +2064,7 @@ pub fn generate_synthwave_racer_mesh() -> (Vec<Vertex>, Vec<u32>) {
     );
 
     // 2. 3D Highway Roadbed, Curbs & Concrete K-Rails (Extended Behind & Ahead for 360° Cameras)
-    let road_half_w = 9.0;
+    let road_half_w = 7.4;
     let seg_len = 3.5;
     let num_segs = 160;
     for i in 0..num_segs {
@@ -2084,7 +2084,7 @@ pub fn generate_synthwave_racer_mesh() -> (Vec<Vertex>, Vec<u32>) {
             z0,
         );
 
-        // Curbs (mat = 1.0)
+        // Curbs (mat = 1.0, ±7.4..±8.2)
         cyber_add_quad(
             &mut vertices,
             &mut indices,
@@ -2108,14 +2108,14 @@ pub fn generate_synthwave_racer_mesh() -> (Vec<Vertex>, Vec<u32>) {
             z0,
         );
 
-        // Continuous Extruded Tapered Jersey K-Rail Barriers (mat = 2.0) — no hidden end-caps
+        // Continuous Extruded Tapered Jersey K-Rail Barriers (mat = 2.0, ±8.2..±8.8) — no hidden end-caps
         for side in [-1.0_f32, 1.0_f32] {
             let prof = [
-                (side * (road_half_w + 0.90), 0.0_f32),
-                (side * (road_half_w + 1.02), 0.26_f32),
-                (side * (road_half_w + 1.08), 0.78_f32),
-                (side * (road_half_w + 1.38), 0.78_f32),
-                (side * (road_half_w + 1.46), 0.0_f32),
+                (side * 8.20, 0.0_f32),
+                (side * 8.32, 0.26_f32),
+                (side * 8.38, 0.78_f32),
+                (side * 8.72, 0.78_f32),
+                (side * 8.80, 0.0_f32),
             ];
             let face_norms: [[f32; 3]; 4] = [
                 {
@@ -2153,10 +2153,10 @@ pub fn generate_synthwave_racer_mesh() -> (Vec<Vertex>, Vec<u32>) {
                 );
             }
 
-            // Coastal Highway Shoulder / Causeway Verge (mat = 1.6) so lamps & palms sit on solid ground
-            let v_in = side * (road_half_w + 1.44);
-            let v_mid = side * (road_half_w + 5.40);
-            let v_out = side * (road_half_w + 6.40);
+            // Coastal Highway Shoulder / Causeway Verge (mat = 1.6, ±8.8..±13.8) so lamps & palms sit on solid ground
+            let v_in = side * 8.80;
+            let v_mid = side * 12.80;
+            let v_out = side * 13.80;
             let (t0, t1, t2, t3) = if side > 0.0 {
                 (
                     [v_in, 0.03, z0],
@@ -2230,7 +2230,35 @@ pub fn generate_synthwave_racer_mesh() -> (Vec<Vertex>, Vec<u32>) {
         0.0,
     );
 
-    // 4. Roadside Streetlamps & Palm Trees (.OBJ Meshes, Extended Ring Behind & Ahead)
+    // Helper for anchored 6-face axis-aligned boxes (exact outward normals + anchor_z in uv.y)
+    let add_anchored_box = |verts: &mut Vec<Vertex>,
+                            idxs: &mut Vec<u32>,
+                            cx: f32,
+                            cy: f32,
+                            cz: f32,
+                            hx: f32,
+                            hy: f32,
+                            hz: f32,
+                            mat: f32,
+                            anchor_z: f32| {
+        let (x0, x1) = (cx - hx, cx + hx);
+        let (y0, y1) = (cy - hy, cy + hy);
+        let (z0, z1) = (cz - hz, cz + hz);
+        // -Z face (facing player/chase cam)
+        cyber_add_quad(verts, idxs, [x0, y0, z0], [x1, y0, z0], [x1, y1, z0], [x0, y1, z0], [0.0, 0.0, -1.0], mat, anchor_z);
+        // +Z face
+        cyber_add_quad(verts, idxs, [x1, y0, z1], [x0, y0, z1], [x0, y1, z1], [x1, y1, z1], [0.0, 0.0, 1.0], mat, anchor_z);
+        // +X face
+        cyber_add_quad(verts, idxs, [x1, y0, z0], [x1, y0, z1], [x1, y1, z1], [x1, y1, z0], [1.0, 0.0, 0.0], mat, anchor_z);
+        // -X face
+        cyber_add_quad(verts, idxs, [x0, y0, z1], [x0, y0, z0], [x0, y1, z0], [x0, y1, z1], [-1.0, 0.0, 0.0], mat, anchor_z);
+        // +Y face
+        cyber_add_quad(verts, idxs, [x0, y1, z0], [x1, y1, z0], [x1, y1, z1], [x0, y1, z1], [0.0, 1.0, 0.0], mat, anchor_z);
+        // -Y face
+        cyber_add_quad(verts, idxs, [x0, y0, z1], [x1, y0, z1], [x1, y0, z0], [x0, y0, z0], [0.0, -1.0, 0.0], mat, anchor_z);
+    };
+
+    // 4. Roadside Streetlamps, Palm Clusters & K-Rail Reflector Bollards (20 × 26m = 520m Loop [-140, +380))
     let palm_template = parse_obj_template(
         include_str!("../../../../src/assets/models/palm_tree.obj"),
         10.0,
@@ -2239,14 +2267,15 @@ pub fn generate_synthwave_racer_mesh() -> (Vec<Vertex>, Vec<u32>) {
         include_str!("../../../../src/assets/models/streetlamp.obj"),
         11.0,
     );
-    for i in 0..18 {
+    for i in 0..20 {
         let pz = -140.0 + (i as f32) * 26.0;
         let is_even = i % 2 == 0;
-        // Streetlamps alternate Left & Right every 26 m (period 52 m per side, 18 lamps total)
+        // Streetlamps alternate Left & Right every 26 m (period 52 m per side, 20 lamps total)
+        // pole_x = ±10.0 places the cobra-head bulb center right over ±7.0 m.
         let (lamp_x, lamp_rot) = if is_even {
-            (road_half_w + 2.4, 0.0_f32) // +X side, arm overhangs inward to +8.4
+            (10.0_f32, 0.0_f32) // +X side, arm overhangs inward to +7.0
         } else {
-            (-road_half_w - 2.4, std::f32::consts::PI) // -X side, arm overhangs inward to -8.4
+            (-10.0_f32, std::f32::consts::PI) // -X side, arm overhangs inward to -7.0
         };
         instantiate_obj_template(
             &mut vertices,
@@ -2257,9 +2286,9 @@ pub fn generate_synthwave_racer_mesh() -> (Vec<Vertex>, Vec<u32>) {
             lamp_rot,
         );
 
-        // Primary palm tree on the opposite side of the road from this station's streetlamp
+        // Primary palm tree on the opposite side of the road from this station's streetlamp (±11.0..±11.8)
         let palm_side = if is_even { -1.0_f32 } else { 1.0_f32 };
-        let palm_x = palm_side * (road_half_w + 3.6 + ((i * 3) % 3) as f32 * 0.35);
+        let palm_x = palm_side * (11.0 + ((i * 3) % 3) as f32 * 0.4);
         let s_xz = 0.88 + ((i * 5) % 4) as f32 * 0.085;
         let s_y = 0.86 + ((i * 7) % 5) as f32 * 0.085;
         instantiate_obj_template(
@@ -2271,18 +2300,74 @@ pub fn generate_synthwave_racer_mesh() -> (Vec<Vertex>, Vec<u32>) {
             (i as f32) * 1.15,
         );
 
-        // 6 secondary accent palms tucked further out on alternating sides between lamp stations
-        if i % 3 == 0 {
-            let sec_side = if (i / 3) % 2 == 0 { 1.0_f32 } else { -1.0_f32 };
-            let sec_s = 0.78 + ((i * 2) % 3) as f32 * 0.07;
+        // Secondary twin-tier palm clusters tucked further out (±12.4..±13.4) between lamp stations
+        if i % 2 == 0 {
+            let sec_side = if (i / 2) % 2 == 0 { 1.0_f32 } else { -1.0_f32 };
+            let sec_x_mag = 12.4 + ((i * 5) % 3) as f32 * 0.5;
+            let sec_y = if sec_x_mag > 12.8 { -0.11 } else { 0.0 };
+            let sec_s = 0.80 + ((i * 3) % 3) as f32 * 0.075;
             instantiate_obj_template(
                 &mut vertices,
                 &mut indices,
                 &palm_template,
-                [sec_side * (road_half_w + 4.4), 0.01, pz + 13.0],
-                [sec_s, sec_s + 0.05, sec_s],
+                [sec_side * sec_x_mag, sec_y, pz + 13.0],
+                [sec_s, sec_s + 0.06, sec_s],
                 (i as f32) * 1.9 + 0.7,
             );
+        }
+        if i % 3 == 0 {
+            let acc_x_mag = 12.4 + ((i * 2) % 3) as f32 * 0.4;
+            let acc_y = if acc_x_mag > 12.8 { -0.10 } else { 0.0 };
+            let acc_s = 0.68 + ((i * 7) % 3) as f32 * 0.05;
+            instantiate_obj_template(
+                &mut vertices,
+                &mut indices,
+                &palm_template,
+                [palm_side * acc_x_mag, acc_y, pz + 6.5],
+                [acc_s, acc_s + 0.04, acc_s],
+                (i as f32) * 2.4 + 0.3,
+            );
+        }
+
+        // Roadside neon reflector bollards / chevron posts mounted on K-rail top (±8.55, y = 0.78..1.24)
+        for side in [-1.0_f32, 1.0_f32] {
+            let bx = side * 8.55;
+            add_anchored_box(&mut vertices, &mut indices, bx, 0.93, pz, 0.07, 0.17, 0.07, 13.0, pz);
+            add_anchored_box(&mut vertices, &mut indices, bx, 1.17, pz, 0.08, 0.07, 0.08, 13.5, pz);
+        }
+    }
+
+    // 4b. 4 Procedural Overhead Neon Highway Gantries / Arches (130m spacing across 520m loop)
+    // mat 13.0 = dark anodized truss frame, mat 13.5 = audio-reactive neon bar / chevron accent
+    for g in 0..4 {
+        let gz = -75.0 + (g as f32) * 130.0;
+        for side in [-1.0_f32, 1.0_f32] {
+            // Plinth rooted into verge outside K-rail (±9.35, clear of ±8.80 rail)
+            add_anchored_box(&mut vertices, &mut indices, side * 9.35, 1.05, gz, 0.30, 1.10, 0.44, 13.0, gz);
+            // Main upright truss pillar rising to gantry beam (y = 2.15..8.35)
+            add_anchored_box(&mut vertices, &mut indices, side * 9.35, 5.25, gz, 0.24, 3.10, 0.32, 13.0, gz);
+            // Angled inner shoulder gusset bracing the top beam
+            add_anchored_box(&mut vertices, &mut indices, side * 8.95, 7.55, gz, 0.42, 0.16, 0.28, 13.0, gz);
+            // Vertical neon edge accent on inner road-facing pillar flank
+            add_anchored_box(&mut vertices, &mut indices, side * 9.08, 4.45, gz - 0.18, 0.04, 3.15, 0.06, 13.5, gz);
+            add_anchored_box(&mut vertices, &mut indices, side * 9.08, 4.45, gz + 0.18, 0.04, 3.15, 0.06, 13.5, gz);
+        }
+        // Overhead horizontal truss crossbeam (top clearance y ≈ 7.68..8.38, spans ±9.6m)
+        add_anchored_box(&mut vertices, &mut indices, 0.0, 8.03, gz, 9.60, 0.31, 0.40, 13.0, gz);
+        // Upper & lower flange lips for strong industrial silhouette
+        add_anchored_box(&mut vertices, &mut indices, 0.0, 8.37, gz, 9.65, 0.05, 0.48, 13.0, gz);
+        add_anchored_box(&mut vertices, &mut indices, 0.0, 7.69, gz, 9.65, 0.05, 0.48, 13.0, gz);
+        // Full-span glowing horizontal neon bars on -Z (approaching) & +Z faces + underside strip
+        add_anchored_box(&mut vertices, &mut indices, 0.0, 7.98, gz - 0.44, 8.95, 0.09, 0.04, 13.5, gz);
+        add_anchored_box(&mut vertices, &mut indices, 0.0, 7.98, gz + 0.44, 8.95, 0.09, 0.04, 13.5, gz);
+        add_anchored_box(&mut vertices, &mut indices, 0.0, 7.63, gz, 8.60, 0.03, 0.14, 13.5, gz);
+        // Flanking chevron light bars on approaching gantry face
+        for side in [-1.0_f32, 1.0_f32] {
+            for c in 0..3 {
+                let cx = side * (6.2 + (c as f32) * 0.95);
+                add_anchored_box(&mut vertices, &mut indices, cx, 8.18, gz - 0.46, 0.28, 0.05, 0.04, 13.5, gz);
+                add_anchored_box(&mut vertices, &mut indices, cx, 7.80, gz - 0.46, 0.28, 0.05, 0.04, 13.5, gz);
+            }
         }
     }
 
@@ -2336,6 +2421,26 @@ pub fn generate_synthwave_racer_mesh() -> (Vec<Vertex>, Vec<u32>) {
         );
     }
 
+    (vertices, indices)
+}
+
+/// Returns the standalone `supercar_f40.obj` rival coupe mesh centered at `(0.0, 0.375, 0.0)`
+/// with material IDs (`3.0..9.0`) matching the player car for instanced rival rendering.
+pub fn generate_synthwave_racer_rival_mesh() -> (Vec<Vertex>, Vec<u32>) {
+    let mut vertices = Vec::with_capacity(4096);
+    let mut indices = Vec::with_capacity(8192);
+    let car_template = parse_obj_template(
+        include_str!("../../../../src/assets/models/supercar_f40.obj"),
+        3.0,
+    );
+    instantiate_obj_template(
+        &mut vertices,
+        &mut indices,
+        &car_template,
+        [0.0, 0.375, 0.0],
+        [1.0, 1.0, 1.0],
+        0.0,
+    );
     (vertices, indices)
 }
 

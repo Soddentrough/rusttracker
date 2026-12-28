@@ -342,7 +342,7 @@ pub fn compute_synthwave_racer_camera(
     } else {
         0.0
     };
-    let (sway, _roll) = synthwave_racer_car_sway(t);
+    let (sway, roll) = synthwave_racer_car_sway(t);
     let portrait_pull = if aspect < 1.0 {
         ((1.0 - aspect) * 1.8).clamp(0.0, 0.9)
     } else {
@@ -350,14 +350,16 @@ pub fn compute_synthwave_racer_camera(
     };
 
     match mode {
-        crate::state::SynthwaveRacerCamera::Chase => {
-            let cam_y = if aspect < 1.0 { 1.65 } else { 1.50 };
-            let cam_z = if aspect < 1.0 { 0.2 } else { 0.6 };
+        crate::state::SynthwaveRacerCamera::Chase
+        | crate::state::SynthwaveRacerCamera::OutRunPixel => {
+            let cam_y = if aspect < 1.0 { 1.82 } else { 1.68 };
+            let cam_z = if aspect < 1.0 { -1.35 } else { -0.85 };
+            let bank = (roll * 0.45).clamp(-0.030, 0.030);
             (
                 glam::Vec3::new(sway * 0.25, cam_y, cam_z),
-                glam::Vec3::new(sway * 0.40, 0.95, 14.0),
-                glam::Vec3::Y,
-                48.0,
+                glam::Vec3::new(sway * 0.45, 0.90, 16.0),
+                glam::Vec3::new(bank.sin(), bank.cos(), 0.0),
+                56.0,
             )
         }
         crate::state::SynthwaveRacerCamera::HeroFront => {
@@ -388,16 +390,17 @@ pub fn compute_synthwave_racer_camera(
         }
         crate::state::SynthwaveRacerCamera::Hood => {
             let vibration = (t * 2.4).sin() * 0.008;
+            let bank = (roll * 0.55).clamp(-0.034, 0.034);
             (
-                glam::Vec3::new(sway * 0.96, 1.06 + vibration, 5.42),
-                glam::Vec3::new(sway * 0.65, 0.86, 24.0),
-                glam::Vec3::Y,
-                56.0,
+                glam::Vec3::new(sway * 0.96, 1.13 + vibration, 5.58),
+                glam::Vec3::new(sway * 0.65, 0.92, 24.0),
+                glam::Vec3::new(bank.sin(), bank.cos(), 0.0),
+                60.0,
             )
         }
         crate::state::SynthwaveRacerCamera::Helicopter => {
             let angle = t * 0.35;
-            let radius = 8.6 + portrait_pull * 2.2;
+            let radius = 7.0 + portrait_pull * 1.1;
             let height = 4.15 + (t * 0.25).sin() * 0.65;
             (
                 glam::Vec3::new(

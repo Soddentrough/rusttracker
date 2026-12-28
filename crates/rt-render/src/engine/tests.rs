@@ -3688,13 +3688,14 @@ fn test_synthwave_racer_cameras_and_mesh() {
             "Low Wheel-Well",
             "Hood / Driver",
             "Helicopter Orbit",
+            "OutRun Pixel",
         ]
     );
 
     // 2. Camera framing stability across 16:9, ultrawide, and portrait aspects
     let (sway, _) = synthwave_racer_car_sway(3.2);
     for &aspect in &[16.0_f32 / 9.0, 21.0 / 9.0, 0.60] {
-        let mut eyes = Vec::new();
+        let mut eyes_3d = Vec::new();
         for &mode in &SynthwaveRacerCamera::ALL {
             let (eye, target, up, fov_deg) = compute_synthwave_racer_camera(3.2, aspect, mode);
             assert!(eye.is_finite() && target.is_finite() && up.is_finite());
@@ -3712,14 +3713,18 @@ fn test_synthwave_racer_cameras_and_mesh() {
                 (eye.x - sway).abs() < 20.0,
                 "camera {mode:?} unexpectedly far from car"
             );
-            eyes.push(eye);
+            if mode != SynthwaveRacerCamera::OutRunPixel {
+                eyes_3d.push((mode, eye));
+            }
         }
-        // All 5 cameras must yield distinct eye positions
-        for i in 0..eyes.len() {
-            for j in (i + 1)..eyes.len() {
+        // All 5 3D camera views must yield distinct eye positions
+        for i in 0..eyes_3d.len() {
+            for j in (i + 1)..eyes_3d.len() {
                 assert!(
-                    (eyes[i] - eyes[j]).length() > 0.8,
-                    "cameras {i} and {j} must be distinct at aspect {aspect}"
+                    (eyes_3d[i].1 - eyes_3d[j].1).length() > 0.8,
+                    "cameras {:?} and {:?} must be distinct at aspect {aspect}",
+                    eyes_3d[i].0,
+                    eyes_3d[j].0
                 );
             }
         }
@@ -3740,6 +3745,9 @@ fn test_synthwave_racer_cameras_and_mesh() {
     let mut min_tire_y = f32::MAX;
     let mut headlight_verts = 0usize;
     let mut car_non_wheel_verts = 0usize;
+    let mut max_road_half_w = 0.0_f32;
+    let mut gantry_truss_verts = 0usize;
+    let mut gantry_neon_verts = 0usize;
 
     for v in &verts {
         for &c in v.position.iter().chain(v.normal.iter()) {
@@ -3753,6 +3761,11 @@ fn test_synthwave_racer_cameras_and_mesh() {
         } else if mat.abs() < 0.05 {
             min_road_z = min_road_z.min(v.position[2]);
             max_road_z = max_road_z.max(v.position[2]);
+            max_road_half_w = max_road_half_w.max(v.position[0].abs());
+        } else if (mat - 13.0).abs() < 0.05 {
+            gantry_truss_verts += 1;
+        } else if (mat - 13.5).abs() < 0.05 {
+            gantry_neon_verts += 1;
         } else if (mat - 5.0).abs() < 0.05 {
             headlight_verts += 1;
         } else if (mat - 7.0).abs() < 0.05 {
@@ -3774,6 +3787,14 @@ fn test_synthwave_racer_cameras_and_mesh() {
     assert!(
         min_road_z <= -175.0 && max_road_z >= 375.0,
         "Highway must extend behind and ahead ({min_road_z}..{max_road_z})"
+    );
+    assert!(
+        (max_road_half_w - 7.4).abs() < 0.05,
+        "Highway asphalt half-width must match Stage 2 constant 7.4m (got {max_road_half_w})"
+    );
+    assert!(
+        gantry_truss_verts > 0 && gantry_neon_verts > 0,
+        "Missing overhead neon gantry / bollard geometry (truss={gantry_truss_verts}, neon={gantry_neon_verts})"
     );
     assert!(
         headlight_verts >= 24,
