@@ -162,7 +162,7 @@ impl VulkanEngine {
             vis_variant: if state.visualizer_mode == 29 {
                 state.canyon_mode.as_u32()
             } else if state.visualizer_mode == 14 {
-                state.racer_camera as u32
+                state.racer_mode as u32
             } else {
                 0
             },
@@ -548,10 +548,11 @@ impl VulkanEngine {
         let vis_def = &crate::state::VISUALIZERS[state.current_visualizer_idx];
         if vis_def.id == 14 {
             let lr_pair = Self::extract_stereo_lr_pair(state);
+            let active_racer_cam = types::synthwave_racer_auto_camera(self.play_time);
             let (eye, _target, _up, fov_deg) = compute_synthwave_racer_camera(
                 uniforms.smooth_time,
                 self.last_aspect_ratio,
-                state.racer_camera,
+                active_racer_cam,
             );
             let params = self.racer_sim.step(
                 &state.spectrum_data,
@@ -560,7 +561,7 @@ impl VulkanEngine {
                 frame_dt,
                 !state.is_paused && !state.track_ended,
                 uniforms.smooth_time,
-                state.racer_camera,
+                active_racer_cam,
                 eye,
                 fov_deg,
             );

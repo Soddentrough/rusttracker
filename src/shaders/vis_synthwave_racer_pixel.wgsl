@@ -1,7 +1,7 @@
 // INCLUDE: common
 
 // Bespoke 16-bit OutRun / Super Scaler arcade pixel-art mode for Visualizer 14
-// (`SynthwaveRacerCamera::OutRunPixel`). Renders into a virtual 240p pixel grid
+// (`SynthwaveRacerMode::OutRunPixel`). Renders into a virtual 240p pixel grid
 // directly in perceptual sRGB space with 4x4 Bayer ordered dithering, row-snapped
 // striped sunset, curved scanline road, depth-sorted roadside/rival pixel sprites,
 // and a 3-frame steering Ferrari F40 hero sprite.

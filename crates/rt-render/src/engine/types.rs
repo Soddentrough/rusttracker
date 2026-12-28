@@ -318,6 +318,30 @@ pub fn wrap_host_phase_time(time_secs: f64) -> f32 {
 
 pub const NEON_STUDIO_CAM_SHOT_SECS: f64 = 9.0;
 pub const NEON_STUDIO_CAM_CYCLE_SECS: f64 = 54.0;
+pub const SYNTHWAVE_RACER_CAM_CYCLE_SECS: f64 = 100.0;
+
+/// Automatic 3D camera director for Synthwave 3D Racer from `play_time`
+/// (2.88 anim-s per real second). Shows `Chase` 80% of the time (four 20s stretches)
+/// interleaved with 5s showcase cuts to `HeroFront`, `LowWheel`, `Hood`, and `Helicopter`.
+pub fn synthwave_racer_auto_camera(play_time: f64) -> crate::state::SynthwaveRacerCamera {
+    let real_secs = if play_time.is_finite() {
+        (play_time / 2.88).rem_euclid(SYNTHWAVE_RACER_CAM_CYCLE_SECS)
+    } else {
+        0.0
+    };
+    let slot = (real_secs / 25.0).floor() as u32;
+    let in_slot = real_secs - (slot as f64) * 25.0;
+    if in_slot < 20.0 {
+        crate::state::SynthwaveRacerCamera::Chase
+    } else {
+        match slot % 4 {
+            0 => crate::state::SynthwaveRacerCamera::HeroFront,
+            1 => crate::state::SynthwaveRacerCamera::LowWheel,
+            2 => crate::state::SynthwaveRacerCamera::Hood,
+            _ => crate::state::SynthwaveRacerCamera::Helicopter,
+        }
+    }
+}
 
 pub const BIOLUM_PARTICLE_COUNT: u32 = 36_864;
 pub const BIOLUM_WORKGROUPS: u32 = 144;
@@ -350,8 +374,7 @@ pub fn compute_synthwave_racer_camera(
     };
 
     match mode {
-        crate::state::SynthwaveRacerCamera::Chase
-        | crate::state::SynthwaveRacerCamera::OutRunPixel => {
+        crate::state::SynthwaveRacerCamera::Chase => {
             let cam_y = if aspect < 1.0 { 1.82 } else { 1.68 };
             let cam_z = if aspect < 1.0 { -1.35 } else { -0.85 };
             let bank = (roll * 0.45).clamp(-0.030, 0.030);

@@ -351,12 +351,10 @@ impl VulkanEngine {
                 // Adapt FOV when aspect ratio is square or portrait (< 1.0) so 3D scenes fit without horizontal clipping
                 let is_room_vis = state.visualizer_mode == 31;
                 let racer_time = wrap_host_phase_time(self.play_time);
+                let active_racer_cam = types::synthwave_racer_auto_camera(self.play_time);
                 let racer_cam = if state.visualizer_mode == 14 {
-                    let (eye, target, up, base_cam_fov) = types::compute_synthwave_racer_camera(
-                        racer_time,
-                        aspect,
-                        state.racer_camera,
-                    );
+                    let (eye, target, up, base_cam_fov) =
+                        types::compute_synthwave_racer_camera(racer_time, aspect, active_racer_cam);
                     let fov_surge = (self.last_racer_params.car_wheels[3] * 3.8
                         + self.last_racer_params.audio_bands[1] * 2.2)
                         .clamp(0.0, 5.5);
@@ -442,7 +440,7 @@ impl VulkanEngine {
                 if let Some((eye, _, _, fov_deg)) = racer_cam {
                     self.last_racer_params.cam_pos = [eye.x, eye.y, eye.z, fov_deg];
                     self.last_racer_params.flags[0] = racer_time;
-                    self.last_racer_params.flags[1] = state.racer_camera as u32 as f32;
+                    self.last_racer_params.flags[1] = active_racer_cam as u32 as f32;
                     self.queue.write_buffer(
                         &self.racer_params_buffer,
                         0,
@@ -918,8 +916,7 @@ impl VulkanEngine {
             let mode_idx = state
                 .current_visualizer_idx
                 .min(self.render_pipelines.len() - 1);
-            if vis_def.id == 14
-                && state.racer_camera == crate::state::SynthwaveRacerCamera::OutRunPixel
+            if vis_def.id == 14 && state.racer_mode == crate::state::SynthwaveRacerMode::OutRunPixel
             {
                 let mut pixel_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                     label: Some("Racer OutRun Pixel Pass"),
@@ -950,6 +947,7 @@ impl VulkanEngine {
                 pixel_pass.draw(0..3, 0..1);
             } else if vis_def.id == 14 {
                 // 5-pass HDR + additive FX + half-res bloom + composite pipeline
+                const RACER_HDR_CLEAR_COLOR: wgpu::Color = wgpu::Color::BLACK;
                 {
                     let mut racer_hdr_pass =
                         encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -959,7 +957,7 @@ impl VulkanEngine {
                                 resolve_target: None,
                                 depth_slice: None,
                                 ops: wgpu::Operations {
-                                    load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                                    load: wgpu::LoadOp::Clear(RACER_HDR_CLEAR_COLOR),
                                     store: wgpu::StoreOp::Store,
                                 },
                             })],
@@ -1044,7 +1042,7 @@ impl VulkanEngine {
                     racer_hdr_pass.set_bind_group(0, &self.uniform_bind_group, &[]);
                     racer_hdr_pass.set_bind_group(1, &self.camera_bind_group, &[]);
                     racer_hdr_pass.set_bind_group(2, &self.racer_bind_group, &[]);
-                    racer_hdr_pass.draw(0..6, 0..RACER_FX_INSTANCE_COUNT);
+                    racer_hdr_pass.draw(0..RACER_FX_VERTICES_PER_QUAD, 0..RACER_FX_INSTANCE_COUNT);
                 }
 
                 // Pass 2: Bloom Extract + H
@@ -1056,7 +1054,7 @@ impl VulkanEngine {
                             resolve_target: None,
                             depth_slice: None,
                             ops: wgpu::Operations {
-                                load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                                load: wgpu::LoadOp::Clear(RACER_HDR_CLEAR_COLOR),
                                 store: wgpu::StoreOp::Store,
                             },
                         })],
@@ -1079,7 +1077,7 @@ impl VulkanEngine {
                             resolve_target: None,
                             depth_slice: None,
                             ops: wgpu::Operations {
-                                load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                                load: wgpu::LoadOp::Clear(RACER_HDR_CLEAR_COLOR),
                                 store: wgpu::StoreOp::Store,
                             },
                         })],
@@ -1102,7 +1100,7 @@ impl VulkanEngine {
                             resolve_target: None,
                             depth_slice: None,
                             ops: wgpu::Operations {
-                                load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                                load: wgpu::LoadOp::Clear(RACER_HDR_CLEAR_COLOR),
                                 store: wgpu::StoreOp::Store,
                             },
                         })],

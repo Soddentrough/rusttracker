@@ -45,7 +45,8 @@ fn fx_road_curve(z: f32, travel_z: f32) -> f32 {
 fn fx_road_height(z: f32, travel_z: f32, hill_amp: f32) -> f32 {
     let onset = smoothstep(12.0, 120.0, abs(z - 5.2));
     let sz = z + travel_z;
-    return onset * hill_amp * (sin(sz * HILL_FREQ_1) * 2.6 + cos(sz * HILL_FREQ_2) * 1.3);
+    let wave = (sin(sz * HILL_FREQ_1) * 0.5 + 0.5) * 3.0 + (cos(sz * HILL_FREQ_2) * 0.5 + 0.5) * 1.4;
+    return onset * hill_amp * wave;
 }
 
 fn quad_corner(vid: u32) -> vec2<f32> {

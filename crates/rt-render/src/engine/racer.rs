@@ -3,6 +3,7 @@ use std::f32::consts::TAU;
 
 pub const RACER_RIVAL_COUNT: usize = 6;
 pub const RACER_FX_INSTANCE_COUNT: u32 = 64;
+pub const RACER_FX_VERTICES_PER_QUAD: u32 = 6;
 pub const RACER_TRAVEL_LOOP_LEN: f32 = 4680.0;
 
 const FRONT_WHEEL_RADIUS: f32 = 0.315;

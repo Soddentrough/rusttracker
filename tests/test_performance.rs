@@ -6508,56 +6508,67 @@ fn test_synthwave_racer_cameras_and_lighting() {
             (
                 1280u32,
                 720u32,
+                state::SynthwaveRacerMode::Standard,
                 state::SynthwaveRacerCamera::Chase,
                 "racer_chase_16x9.png",
             ),
             (
                 1280u32,
                 720u32,
+                state::SynthwaveRacerMode::Standard,
                 state::SynthwaveRacerCamera::HeroFront,
                 "racer_hero_front_16x9.png",
             ),
             (
                 1280u32,
                 720u32,
+                state::SynthwaveRacerMode::Standard,
                 state::SynthwaveRacerCamera::LowWheel,
                 "racer_low_wheel_16x9.png",
             ),
             (
                 1280u32,
                 720u32,
+                state::SynthwaveRacerMode::Standard,
                 state::SynthwaveRacerCamera::Hood,
                 "racer_hood_16x9.png",
             ),
             (
                 1280u32,
                 720u32,
+                state::SynthwaveRacerMode::Standard,
                 state::SynthwaveRacerCamera::Helicopter,
                 "racer_helicopter_16x9.png",
             ),
             (
                 1280u32,
                 720u32,
-                state::SynthwaveRacerCamera::OutRunPixel,
+                state::SynthwaveRacerMode::OutRunPixel,
+                state::SynthwaveRacerCamera::Chase,
                 "racer_outrun_pixel_16x9.png",
             ),
             (
                 1400u32,
                 400u32,
+                state::SynthwaveRacerMode::Standard,
                 state::SynthwaveRacerCamera::HeroFront,
                 "racer_hero_front_ultrawide.png",
             ),
             (
                 540u32,
                 960u32,
+                state::SynthwaveRacerMode::Standard,
                 state::SynthwaveRacerCamera::LowWheel,
                 "racer_low_wheel_portrait.png",
             ),
         ];
 
-        let mut frame_16x9_images: Vec<(state::SynthwaveRacerCamera, Vec<u8>)> = Vec::new();
+        let mut frame_16x9_images: Vec<(
+            (state::SynthwaveRacerMode, state::SynthwaveRacerCamera),
+            Vec<u8>,
+        )> = Vec::new();
 
-        for (w, h, cam_mode, filename) in cases {
+        for (w, h, racer_mode, cam_mode, filename) in cases {
             let aspect = w as f32 / h as f32;
             let (eye, target, up, fov_deg) =
                 engine::compute_synthwave_racer_camera(smooth_time, aspect, cam_mode);
@@ -6660,7 +6671,7 @@ fn test_synthwave_racer_cameras_and_lighting() {
             });
 
             let mut enc = device.create_command_encoder(&CommandEncoderDescriptor::default());
-            if cam_mode == state::SynthwaveRacerCamera::OutRunPixel {
+            if racer_mode == state::SynthwaveRacerMode::OutRunPixel {
                 let mut pp = enc.begin_render_pass(&RenderPassDescriptor {
                     label: Some("Racer Test OutRun Pixel Pass"),
                     color_attachments: &[Some(RenderPassColorAttachment {
@@ -6913,7 +6924,7 @@ fn test_synthwave_racer_cameras_and_lighting() {
                     warm_red_car_px > 200,
                     "{filename} should show lit red car bodywork / warm sunset scene"
                 );
-                frame_16x9_images.push((cam_mode, rgba));
+                frame_16x9_images.push(((racer_mode, cam_mode), rgba));
             }
         }
 
@@ -7224,7 +7235,7 @@ fn test_synthwave_racer_cameras_and_lighting() {
                 let (eye, target, up, fov_deg) = engine::compute_synthwave_racer_camera(
                     smooth_time,
                     aspect,
-                    state::SynthwaveRacerCamera::OutRunPixel,
+                    state::SynthwaveRacerCamera::Chase,
                 );
                 let cu = engine::CameraUniforms {
                     view_matrix: glam::camera::rh::view::look_at_mat4(eye, target, up)
@@ -7242,7 +7253,7 @@ fn test_synthwave_racer_cameras_and_lighting() {
                     smooth_time,
                     eye,
                     fov_deg,
-                    state::SynthwaveRacerCamera::OutRunPixel,
+                    state::SynthwaveRacerCamera::Chase,
                     0.9,
                     0.5,
                     0.4,

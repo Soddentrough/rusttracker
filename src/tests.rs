@@ -1815,7 +1815,7 @@ fn test_cli_matches_visualizer_spec_and_absolutize_ipc_paths() {
 
 #[test]
 fn test_visualizer_variant_cycling_touch_and_controller_stick() {
-    use crate::state::{FlipDiscMode, SynthwaveRacerCamera};
+    use crate::state::{FlipDiscMode, SynthwaveRacerMode};
     use crate::touch::{TouchEvent, TouchGesture, TouchGestureController, TouchPhase};
 
     let mut state = AppState::new("test.mod".to_string());
@@ -1824,16 +1824,18 @@ fn test_visualizer_variant_cycling_touch_and_controller_stick() {
     state.visualizer_mode = 0;
     assert!(!state.cycle_visualizer_variant(true));
 
-    // 2. Forward & backward Synthwave 3D Racer camera cycling (ID 14)
+    // 2. Synthwave 3D Racer style toggle (ID 14: Standard <-> OutRunPixel only)
     state.visualizer_mode = 14;
-    assert_eq!(state.racer_camera, SynthwaveRacerCamera::Chase);
+    assert_eq!(state.racer_mode, SynthwaveRacerMode::Standard);
     assert!(state.cycle_visualizer_variant(true));
-    assert_eq!(state.racer_camera, SynthwaveRacerCamera::HeroFront);
+    assert_eq!(state.racer_mode, SynthwaveRacerMode::OutRunPixel);
+    assert_eq!(state.osd_text.as_deref(), Some("Racer: OutRun Pixel"));
     assert!(state.cycle_visualizer_variant(false));
-    assert_eq!(state.racer_camera, SynthwaveRacerCamera::Chase);
+    assert_eq!(state.racer_mode, SynthwaveRacerMode::Standard);
+    assert_eq!(state.osd_text.as_deref(), Some("Racer: 3D Arcade"));
     assert!(state.cycle_visualizer_variant(false));
-    assert_eq!(state.racer_camera, SynthwaveRacerCamera::OutRunPixel);
-    assert_eq!(state.osd_text.as_deref(), Some("Camera: OutRun Pixel"));
+    assert_eq!(state.racer_mode, SynthwaveRacerMode::OutRunPixel);
+    assert_eq!(state.osd_text.as_deref(), Some("Racer: OutRun Pixel"));
 
     // 3. Forward & backward Flip-Disc pattern cycling (ID 32)
     state.visualizer_mode = 32;
@@ -1862,27 +1864,27 @@ fn test_visualizer_variant_cycling_touch_and_controller_stick() {
 
     // 5. Controller Right-Stick X edge-triggered cycling + re-arm + Y-dominant rejection
     state.visualizer_mode = 14;
-    state.racer_camera = SynthwaveRacerCamera::Chase;
+    state.racer_mode = SynthwaveRacerMode::Standard;
     let mut armed = true;
 
     // Below threshold: does not fire
     assert!(!apply_gamepad_stick_variant_cycle(
         &mut state, 0.45, 0.0, &mut armed
     ));
-    assert_eq!(state.racer_camera, SynthwaveRacerCamera::Chase);
+    assert_eq!(state.racer_mode, SynthwaveRacerMode::Standard);
 
     // Flick Right: advances once and disarms
     assert!(apply_gamepad_stick_variant_cycle(
         &mut state, 0.85, 0.05, &mut armed
     ));
-    assert_eq!(state.racer_camera, SynthwaveRacerCamera::HeroFront);
+    assert_eq!(state.racer_mode, SynthwaveRacerMode::OutRunPixel);
     assert!(!armed);
 
     // Holding Right does not repeat
     assert!(!apply_gamepad_stick_variant_cycle(
         &mut state, 0.90, 0.0, &mut armed
     ));
-    assert_eq!(state.racer_camera, SynthwaveRacerCamera::HeroFront);
+    assert_eq!(state.racer_mode, SynthwaveRacerMode::OutRunPixel);
 
     // Releasing near center re-arms
     assert!(!apply_gamepad_stick_variant_cycle(
@@ -1895,13 +1897,13 @@ fn test_visualizer_variant_cycling_touch_and_controller_stick() {
         &mut state, 0.70, 0.80, &mut armed
     ));
     assert!(armed);
-    assert_eq!(state.racer_camera, SynthwaveRacerCamera::HeroFront);
+    assert_eq!(state.racer_mode, SynthwaveRacerMode::OutRunPixel);
 
     // Flick Left goes backward
     assert!(apply_gamepad_stick_variant_cycle(
         &mut state, -0.85, 0.0, &mut armed
     ));
-    assert_eq!(state.racer_camera, SynthwaveRacerCamera::Chase);
+    assert_eq!(state.racer_mode, SynthwaveRacerMode::Standard);
     assert!(!armed);
 
     // Returning to center + opening modal suppresses stick cycling
@@ -1912,7 +1914,7 @@ fn test_visualizer_variant_cycling_touch_and_controller_stick() {
     assert!(!apply_gamepad_stick_variant_cycle(
         &mut state, 0.95, 0.0, &mut armed
     ));
-    assert_eq!(state.racer_camera, SynthwaveRacerCamera::Chase);
+    assert_eq!(state.racer_mode, SynthwaveRacerMode::Standard);
 
     // 6. Touch vertical swipe up/down on visualizer pane (and fullscreen portrait split_y = 0.0)
     let mut touch = TouchGestureController::new();
@@ -1974,7 +1976,7 @@ fn test_visualizer_variant_cycling_touch_and_controller_stick() {
         Some(TouchGesture::BottomPaneSwipeUp)
     );
     assert!(state.cycle_visualizer_variant(true));
-    assert_eq!(state.racer_camera, SynthwaveRacerCamera::HeroFront);
+    assert_eq!(state.racer_mode, SynthwaveRacerMode::OutRunPixel);
 
     // With HUD hidden (split_y = 0.0), upper-screen portrait swipe down also targets BottomPaneSwipeDown
     assert_eq!(
@@ -1982,5 +1984,5 @@ fn test_visualizer_variant_cycling_touch_and_controller_stick() {
         Some(TouchGesture::BottomPaneSwipeDown)
     );
     assert!(state.cycle_visualizer_variant(false));
-    assert_eq!(state.racer_camera, SynthwaveRacerCamera::Chase);
+    assert_eq!(state.racer_mode, SynthwaveRacerMode::Standard);
 }

@@ -499,7 +499,7 @@ pub const VISUALIZERS: &[VisualizerDef] = &[
         id: 14,
         name: "Synthwave 3D Racer",
         filename: "vis_synthwave_racer_3d.wgsl",
-        description: "Multi-pass 3D supercar, highway & sunset horizon sky ('c' cycles camera + OutRun Pixel mode)",
+        description: "Multi-pass 3D supercar, highway & sunset horizon sky ('c' toggles OutRun Pixel mode)",
         pipeline_type: PipelineType::Mesh3D {
             geometry: Geometry::SynthwaveRacerScene,
             instances: 1,
@@ -776,7 +776,8 @@ impl CanyonMode {
     }
 }
 
-/// Camera viewpoints & retro pixel mode for Synthwave 3D Racer (Visualizer 14), cycled with `c`.
+/// Camera viewpoints for Synthwave 3D Racer (Visualizer 14), cycled automatically
+/// in `SynthwaveRacerMode::Standard` (80% Chase, 20% showcase cuts).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum SynthwaveRacerCamera {
     /// Classic behind-the-car OutRun chase camera.
@@ -790,18 +791,15 @@ pub enum SynthwaveRacerCamera {
     Hood,
     /// High sweeping helicopter orbit circling the supercar at 360°.
     Helicopter,
-    /// Bespoke 16-bit OutRun / Super Scaler arcade pixel-art mode.
-    OutRunPixel,
 }
 
 impl SynthwaveRacerCamera {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 5] = [
         Self::Chase,
         Self::HeroFront,
         Self::LowWheel,
         Self::Hood,
         Self::Helicopter,
-        Self::OutRunPixel,
     ];
 
     #[inline]
@@ -811,20 +809,18 @@ impl SynthwaveRacerCamera {
             Self::HeroFront => Self::LowWheel,
             Self::LowWheel => Self::Hood,
             Self::Hood => Self::Helicopter,
-            Self::Helicopter => Self::OutRunPixel,
-            Self::OutRunPixel => Self::Chase,
+            Self::Helicopter => Self::Chase,
         }
     }
 
     #[inline]
     pub const fn prev(self) -> Self {
         match self {
-            Self::Chase => Self::OutRunPixel,
+            Self::Chase => Self::Helicopter,
             Self::HeroFront => Self::Chase,
             Self::LowWheel => Self::HeroFront,
             Self::Hood => Self::LowWheel,
             Self::Helicopter => Self::Hood,
-            Self::OutRunPixel => Self::Helicopter,
         }
     }
 
@@ -836,6 +832,33 @@ impl SynthwaveRacerCamera {
             Self::LowWheel => "Low Wheel-Well",
             Self::Hood => "Hood / Driver",
             Self::Helicopter => "Helicopter Orbit",
+        }
+    }
+}
+
+/// Visual style mode for Synthwave 3D Racer (Visualizer 14), toggled with `c`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum SynthwaveRacerMode {
+    /// Modern 3D HDR arcade highway with automatic camera director (80% Chase).
+    #[default]
+    Standard,
+    /// Bespoke 16-bit OutRun / Super Scaler arcade pixel-art mode.
+    OutRunPixel,
+}
+
+impl SynthwaveRacerMode {
+    #[inline]
+    pub const fn toggle(self) -> Self {
+        match self {
+            Self::Standard => Self::OutRunPixel,
+            Self::OutRunPixel => Self::Standard,
+        }
+    }
+
+    #[inline]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Standard => "3D Arcade",
             Self::OutRunPixel => "OutRun Pixel",
         }
     }
@@ -1394,7 +1417,7 @@ pub struct AppState {
     pub ferrofluid_pool_mode: bool,
     pub flip_disc_mode: FlipDiscMode,
     pub canyon_mode: CanyonMode,
-    pub racer_camera: SynthwaveRacerCamera,
+    pub racer_mode: SynthwaveRacerMode,
     pub selected_audio_device: Option<String>,
     pub available_audio_devices: Vec<String>,
     pub available_output_devices: Vec<String>,
@@ -1618,7 +1641,7 @@ impl AppState {
             ferrofluid_pool_mode: false,
             flip_disc_mode: FlipDiscMode::Ripples,
             canyon_mode: CanyonMode::Prismatic,
-            racer_camera: SynthwaveRacerCamera::Chase,
+            racer_mode: SynthwaveRacerMode::Standard,
             selected_audio_device: default_audio_device,
             available_audio_devices,
             available_output_devices,
@@ -1788,7 +1811,7 @@ impl AppState {
             ferrofluid_pool_mode,
             flip_disc_mode,
             canyon_mode,
-            racer_camera,
+            racer_mode,
             selected_audio_device,
             available_audio_devices,
             available_output_devices,
@@ -1940,7 +1963,7 @@ impl AppState {
         dst.ferrofluid_pool_mode = *ferrofluid_pool_mode;
         dst.flip_disc_mode = *flip_disc_mode;
         dst.canyon_mode = *canyon_mode;
-        dst.racer_camera = *racer_camera;
+        dst.racer_mode = *racer_mode;
         clone_option_from(&mut dst.selected_audio_device, selected_audio_device);
         dst.available_audio_devices
             .clone_from(available_audio_devices);
@@ -2118,7 +2141,7 @@ impl AppState {
             ferrofluid_pool_mode: self.ferrofluid_pool_mode,
             flip_disc_mode: self.flip_disc_mode,
             canyon_mode: self.canyon_mode,
-            racer_camera: self.racer_camera,
+            racer_mode: self.racer_mode,
             selected_audio_device: self.selected_audio_device.clone(),
             available_audio_devices: self.available_audio_devices.clone(),
             available_output_devices: self.available_output_devices.clone(),
@@ -2154,12 +2177,8 @@ impl AppState {
     pub fn cycle_visualizer_variant(&mut self, forward: bool) -> bool {
         match self.visualizer_mode {
             14 => {
-                self.racer_camera = if forward {
-                    self.racer_camera.next()
-                } else {
-                    self.racer_camera.prev()
-                };
-                self.osd_text = Some(format!("Camera: {}", self.racer_camera.label()));
+                self.racer_mode = self.racer_mode.toggle();
+                self.osd_text = Some(format!("Racer: {}", self.racer_mode.label()));
                 self.osd_timer = 2.0;
                 true
             }

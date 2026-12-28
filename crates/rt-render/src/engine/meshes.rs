@@ -2049,15 +2049,15 @@ pub fn generate_synthwave_racer_mesh() -> (Vec<Vertex>, Vec<u32>) {
     let mut indices = Vec::with_capacity(55296);
 
     // 1. Single Continuous Ocean / Water Plane (mat = 0.5)
-    // Placed slightly below y = 0.0 so curved highway asphalt never exposes side slits.
+    // Placed well below y = 0.0 so curved/elevated highway asphalt never intersects the water surface.
     let ocean_w = 420.0;
     cyber_add_quad(
         &mut vertices,
         &mut indices,
-        [-ocean_w, -0.06, -260.0],
-        [ocean_w, -0.06, -260.0],
-        [ocean_w, -0.06, 420.0],
-        [-ocean_w, -0.06, 420.0],
+        [-ocean_w, -0.35, -260.0],
+        [ocean_w, -0.35, -260.0],
+        [ocean_w, -0.35, 420.0],
+        [-ocean_w, -0.35, 420.0],
         [0.0, 1.0, 0.0],
         0.5,
         0.0,
@@ -2208,6 +2208,34 @@ pub fn generate_synthwave_racer_mesh() -> (Vec<Vertex>, Vec<u32>) {
                 s2,
                 s3,
                 wall_norm,
+                1.6,
+                z0,
+            );
+            // Deep seawall skirt anchoring elevated hill crests solidly into the ocean plane
+            let v_skirt = side * 14.15;
+            let (k0, k1, k2, k3) = if side > 0.0 {
+                (
+                    [v_out, -0.22, z0],
+                    [v_skirt, -5.2, z0],
+                    [v_skirt, -5.2, z1],
+                    [v_out, -0.22, z1],
+                )
+            } else {
+                (
+                    [v_skirt, -5.2, z0],
+                    [v_out, -0.22, z0],
+                    [v_out, -0.22, z1],
+                    [v_skirt, -5.2, z1],
+                )
+            };
+            cyber_add_quad(
+                &mut vertices,
+                &mut indices,
+                k0,
+                k1,
+                k2,
+                k3,
+                [side, 0.0, 0.0],
                 1.6,
                 z0,
             );

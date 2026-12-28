@@ -3669,7 +3669,10 @@ fn test_procedural_mesh_generators_bounds_and_finiteness() {
 #[test]
 fn test_synthwave_racer_cameras_and_mesh() {
     use crate::engine::meshes::generate_synthwave_racer_mesh;
-    use crate::engine::types::{compute_synthwave_racer_camera, synthwave_racer_car_sway};
+    use crate::engine::types::{
+        SYNTHWAVE_RACER_CAM_CYCLE_SECS, compute_synthwave_racer_camera,
+        synthwave_racer_auto_camera, synthwave_racer_car_sway,
+    };
     use crate::state::SynthwaveRacerCamera;
 
     // 1. Enum cycling & labels
@@ -3688,9 +3691,42 @@ fn test_synthwave_racer_cameras_and_mesh() {
             "Low Wheel-Well",
             "Hood / Driver",
             "Helicopter Orbit",
-            "OutRun Pixel",
         ]
     );
+
+    // 1b. Automatic camera director shows Chase 80% of the time and 5% each showcase angle
+    assert_eq!(
+        synthwave_racer_auto_camera(0.0),
+        SynthwaveRacerCamera::Chase
+    );
+    assert_eq!(
+        synthwave_racer_auto_camera(f64::NAN),
+        SynthwaveRacerCamera::Chase
+    );
+    assert_eq!(
+        synthwave_racer_auto_camera(f64::INFINITY),
+        SynthwaveRacerCamera::Chase
+    );
+    let mut chase_n = 0usize;
+    let mut front_n = 0usize;
+    let mut wheel_n = 0usize;
+    let mut hood_n = 0usize;
+    let mut heli_n = 0usize;
+    for i in 0..1000 {
+        let real_s = (i as f64 + 0.5) * (SYNTHWAVE_RACER_CAM_CYCLE_SECS / 1000.0);
+        match synthwave_racer_auto_camera(real_s * 2.88) {
+            SynthwaveRacerCamera::Chase => chase_n += 1,
+            SynthwaveRacerCamera::HeroFront => front_n += 1,
+            SynthwaveRacerCamera::LowWheel => wheel_n += 1,
+            SynthwaveRacerCamera::Hood => hood_n += 1,
+            SynthwaveRacerCamera::Helicopter => heli_n += 1,
+        }
+    }
+    assert_eq!(chase_n, 800);
+    assert_eq!(front_n, 50);
+    assert_eq!(wheel_n, 50);
+    assert_eq!(hood_n, 50);
+    assert_eq!(heli_n, 50);
 
     // 2. Camera framing stability across 16:9, ultrawide, and portrait aspects
     let (sway, _) = synthwave_racer_car_sway(3.2);
@@ -3713,9 +3749,7 @@ fn test_synthwave_racer_cameras_and_mesh() {
                 (eye.x - sway).abs() < 20.0,
                 "camera {mode:?} unexpectedly far from car"
             );
-            if mode != SynthwaveRacerCamera::OutRunPixel {
-                eyes_3d.push((mode, eye));
-            }
+            eyes_3d.push((mode, eye));
         }
         // All 5 3D camera views must yield distinct eye positions
         for i in 0..eyes_3d.len() {
