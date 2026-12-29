@@ -262,29 +262,33 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
             }
         }
 
-        // 2-layer gently drifting retro pixel clouds
-        if (sky_t > 0.24 && sky_t < 0.86) {
+        // 2-layer gently drifting multi-lobe stepped retro pixel clouds
+        if (sky_t > 0.20 && sky_t < 0.86) {
             let c_scroll = floor(wrapped_t * 3.5);
-            let cy_band1 = floor(horizon_y * 0.46);
-            let cy_band2 = floor(horizon_y * 0.66);
+            let cy_band1 = floor(horizon_y * 0.42);
+            let cy_band2 = floor(horizon_y * 0.64);
             for (var cl = 0; cl < 2; cl++) {
                 let cy_c = select(cy_band2, cy_band1, cl == 0);
                 let spd = select(1.0, 0.55, cl == 0);
                 let cx_cloud = i32(p.x + floor(c_scroll * spd)) + 1600;
-                let cell = cx_cloud / 56;
-                let lx = f32(cx_cloud - cell * 56) - 28.0;
+                let cell = cx_cloud / 72;
+                let lx = f32(cx_cloud - cell * 72) - 36.0;
                 let ly = p.y - cy_c;
                 let crnd = hash2_i(cell, cl * 31 + 7);
-                if (crnd > 0.32 && abs(ly) < 5.0) {
-                    let cw = 12.0 + crnd * 14.0 - abs(ly) * 2.2;
-                    if (abs(lx) < cw && sd > sun_r + 1.0) {
-                        let underside = ly > 1.5;
+                if (crnd > 0.28 && abs(ly) < 9.0) {
+                    // Organic stepped multi-lobe puff silhouette instead of flat-bottomed pills
+                    let p0 = length(vec2<f32>(lx / (14.0 + crnd * 6.0), (ly + 0.5) / 5.5));
+                    let p1 = length(vec2<f32>((lx + 10.0) / 10.0, (ly - 1.5) / 4.2));
+                    let p2 = length(vec2<f32>((lx - 11.0) / 11.0, (ly - 0.8) / 4.6));
+                    let puff = min(p0, min(p1, p2));
+                    if (puff < 1.0 && sd > sun_r + 1.5) {
+                        let underside = ly > 1.4;
                         let cloud_c = select(
-                            vec3<f32>(0.24, 0.09, 0.38),
-                            vec3<f32>(0.96, 0.38, 0.46),
+                            vec3<f32>(0.22, 0.08, 0.36),
+                            vec3<f32>(0.92, 0.36, 0.48),
                             underside,
                         );
-                        col = mix(col, cloud_c, select(0.55, 0.75, cl == 1));
+                        col = mix(col, cloud_c, select(0.55, 0.72, cl == 1));
                     }
                 }
             }
@@ -435,12 +439,17 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         let steps_ago = s * 3;
         let audio_h = sample_history_stereo(is_left, t_x, steps_ago);
         let slice_world_z = f32(first_mtn_idx + s) * MTN_STEP_M;
-        let wx_quant = floor(dx_edge / max(s_dy * 0.14, 2.0));
-        let ridge_b = base_ridge(wx_quant * 4.5, slice_world_z * 0.15);
+        let ridge_pos = dx_edge / max(s_dy * 0.28 + 18.0, 18.0);
+        let tri_1 = 1.0 - abs(fract(ridge_pos * 0.55 + slice_world_z * 0.021) * 2.0 - 1.0);
+        let tri_2 = 1.0 - abs(fract(ridge_pos * 1.15 - slice_world_z * 0.037) * 2.0 - 1.0);
+        let ridge_b = base_ridge(ridge_pos * 3.8, slice_world_z * 0.14) * 0.45 + tri_1 * 0.38 + tri_2 * 0.17;
 
-        let scale_h = clamp(s_dy / 56.0, 0.22, 1.65);
-        let peak_h = floor((ridge_b * 18.0 + audio_h * (36.0 + mtn_energy * 14.0)) * (0.28 + t_x * 0.92) * scale_h);
-        let top_y = by - peak_h;
+        // Tall jagged alpine canyon walls framing the striped sun in a crisp V-valley
+        let depth_t = f32(s) / f32(NUM_MTN_SLICES);
+        let scale_h = mix(0.95, 1.35, depth_t) * clamp(s_dy / 34.0 + 0.42, 0.52, 1.38);
+        let v_shape = pow(clamp(t_x * 1.12, 0.0, 1.0), 0.78);
+        let peak_h = floor((ridge_b * 34.0 + audio_h * (28.0 + mtn_energy * 16.0)) * v_shape * scale_h);
+        let top_y = by - min(peak_h, 64.0);
 
         if (p.y >= top_y) {
             let shock_hit = clamp(1.0 - abs(rz_s - shock_rz) / 26.0, 0.0, 1.0) * kick;

@@ -61,27 +61,29 @@ fn ridge(p: vec2<f32>) -> f32 {
     return 1.0 - abs(noise2d(p) * 2.0 - 1.0);
 }
 
-// Base canyon terrain height (monumental ridge walls flanking flat highway)
+// Base canyon terrain height (towering jagged alpine mountain ranges flanking flat highway)
 fn terrain_h(wx: f32, wz: f32, dist_z: f32) -> f32 {
     let dx = max(abs(wx) - ROAD_HALF, 0.0);
-    if (dx <= 0.0 || dist_z >= 258.0) {
+    if (dx <= 0.0 || dist_z >= 262.0) {
         return -1.0;
     }
-    let slope = dx * 0.68;
-    let r1 = ridge(vec2<f32>(wx, wz) * 0.014) * 4.5;
-    let r2 = ridge(vec2<f32>(wx, wz) * 0.044) * 1.4;
-    let horizon_fade = smoothstep_r(258.0, 75.0, dist_z);
-    return slope * (r1 + r2) * 0.056 * horizon_fade - 1.0;
+    let foothill = smoothstep(0.0, 26.0, dx);
+    let slope = pow(max(dx, 1e-4), 1.05) * 0.90;
+    let r1 = pow(max(ridge(vec2<f32>(wx, wz) * 0.013), 1e-4), 1.45) * 5.2;
+    let r2 = pow(max(ridge(vec2<f32>(wx, wz) * 0.036), 1e-4), 1.30) * 2.2;
+    let r3 = ridge(vec2<f32>(wx, wz) * 0.080) * 0.7;
+    let horizon_fade = smoothstep_r(262.0, 205.0, dist_z);
+    return foothill * slope * (r1 + r2 + r3) * 0.115 * horizon_fade - 1.0;
 }
 
 @vertex
 fn vs_main_3d(in: VertexInput) -> VertexOutput3D {
     var out: VertexOutput3D;
 
-    // Continuous 120×120 terrain & highway grid out to z = 264m (sky billboard hack removed!)
+    // Continuous 120×120 terrain & highway grid out to z = 264m (wide ±1300m alpine canyon)
     let cam_z = racer.track_motion.x;
     let norm_x = in.position.x / 60.0;
-    let local_x = (norm_x * 260.0) + (norm_x * norm_x * norm_x * 480.0);
+    let local_x = (norm_x * 340.0) + (norm_x * norm_x * norm_x * 960.0);
 
     let grid_spacing = 2.2;
     let shift_z = cam_z % grid_spacing;
@@ -95,12 +97,12 @@ fn vs_main_3d(in: VertexInput) -> VertexOutput3D {
 
     // Monumental full-valley stereo audio mountains (inner walls = treble/mids, outer peaks = bass)
     let road_mask = smoothstep(11.0, 32.0, abs(world_x));
-    if (road_mask > 0.001 && local_z < 252.0) {
+    if (road_mask > 0.001 && local_z < 256.0) {
         let steps_ago_float = (264.0 - local_z) * 1.6;
         let continuous_heatmap_row = f32(audio.heatmap_row) + audio.step_fraction;
         let center_row = ((continuous_heatmap_row - steps_ago_float) % 1024.0 + 1024.0) % 1024.0;
 
-        let t_x = clamp((abs(world_x) - 12.0) / 248.0, 1e-4, 1.0);
+        let t_x = clamp((abs(world_x) - 12.0) / 380.0, 1e-4, 1.0);
         let log_t = pow(t_x, 0.65);
         let is_left = world_x < 0.0;
         let ch_bin = (1.0 - log_t) * 127.0;
@@ -123,10 +125,10 @@ fn vs_main_3d(in: VertexInput) -> VertexOutput3D {
             acc += sample_bin * row_w;
         }
         let raw_hit = acc * 0.25;
-        let horizon_fade = smoothstep_r(252.0, 155.0, local_z);
+        let horizon_fade = smoothstep_r(256.0, 195.0, local_z);
         let mtn_energy = clamp(racer.car_wheels.z, 0.4, 1.6);
         hit_val = clamp(raw_hit * 0.011, 0.0, 1.0);
-        h += hit_val * 24.0 * road_mask * horizon_fade * (0.78 + mtn_energy * 0.26);
+        h += hit_val * 32.0 * road_mask * horizon_fade * (0.80 + mtn_energy * 0.30);
     }
 
     let view_pos = vec3<f32>(local_x, h, local_z);
@@ -238,8 +240,9 @@ fn fs_main(in: VertexOutput3D) -> @location(0) vec4<f32> {
         let rim_tint = select(vec3<f32>(1.0, 0.28, 0.36), vec3<f32>(0.16, 0.88, 1.0), is_eclipse);
         let mtn_c = mtn_base + rim_tint * back_rim * (0.20 + in.hit_val * 0.36 + lightning * select(0.18, 0.65, is_eclipse));
 
-        // Glowing peak elevation contours
+        // Glowing peak elevation contours + high-altitude sunset/eclipse ridge rim
         let contour = smoothstep(0.90, 0.985, sin(in.world_pos.y * 1.45)) * smoothstep(2.0, 12.0, in.world_pos.y);
+        let peak_glow = smoothstep(14.0, 48.0, in.world_pos.y);
 
         // Kick-triggered luminous wireframe scanline wave racing horizon (240) → camera (0)
         let wave_z = (1.0 - shockwave) * 240.0;
@@ -253,6 +256,7 @@ fn fs_main(in: VertexOutput3D) -> @location(0) vec4<f32> {
         let wave_c = select(vec3<f32>(1.0, 0.55, 0.18), vec3<f32>(0.24, 0.98, 1.0), is_eclipse);
 
         color = mix(mtn_c, line_c, mtn_grid)
+            + rim_tint * peak_glow * (0.28 + mtn_grid * 0.55 + in.hit_val * 0.22)
             + line_b * contour * 0.32 * (0.5 + in.hit_val)
             + wave_c * wave_band * (0.45 + mtn_grid * 1.65) * (0.55 + kick * 0.55);
     }
