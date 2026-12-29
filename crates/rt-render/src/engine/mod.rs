@@ -220,6 +220,9 @@ pub struct VulkanEngine {
     biolum_ocean_pipeline: Option<wgpu::RenderPipeline>,
     synthwave_sky_pipeline: wgpu::RenderPipeline,
     synthwave_pixel_pipeline: wgpu::RenderPipeline,
+    terrain_sky_pipeline: wgpu::RenderPipeline,
+    terrain_fx_pipeline: wgpu::RenderPipeline,
+    terrain_pixel_pipeline: wgpu::RenderPipeline,
     racer_sim: RacerSimState,
     last_racer_params: RacerParams,
     racer_params_buffer: wgpu::Buffer,
@@ -1477,6 +1480,152 @@ impl VulkanEngine {
                 },
                 fragment: Some(wgpu::FragmentState {
                     module: &synthwave_pixel_shader,
+                    entry_point: Some("fs_main"),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: config.format,
+                        blend: Some(wgpu::BlendState::REPLACE),
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                }),
+                primitive: wgpu::PrimitiveState {
+                    topology: wgpu::PrimitiveTopology::TriangleList,
+                    strip_index_format: None,
+                    front_face: wgpu::FrontFace::Ccw,
+                    cull_mode: None,
+                    polygon_mode: wgpu::PolygonMode::Fill,
+                    unclipped_depth: false,
+                    conservative: false,
+                },
+                depth_stencil: None,
+                multisample: wgpu::MultisampleState::default(),
+                multiview_mask: None,
+                cache: pipeline_cache_ref,
+            });
+
+        let terrain_sky_shader_src = resolve_shader_includes(include_str!(
+            "../../../../src/shaders/vis_synthwave_terrain_sky.wgsl"
+        ));
+        let terrain_sky_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("Synthwave Terrain Sky Shader"),
+            source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Owned(terrain_sky_shader_src)),
+        });
+
+        let terrain_sky_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("Synthwave Terrain Sky Pipeline"),
+            layout: Some(&racer_pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &terrain_sky_shader,
+                entry_point: Some("vs_main"),
+                buffers: &[],
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &terrain_sky_shader,
+                entry_point: Some("fs_main"),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: wgpu::TextureFormat::Rgba16Float,
+                    blend: Some(wgpu::BlendState::REPLACE),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                strip_index_format: None,
+                front_face: wgpu::FrontFace::Ccw,
+                cull_mode: None,
+                polygon_mode: wgpu::PolygonMode::Fill,
+                unclipped_depth: false,
+                conservative: false,
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: wgpu::TextureFormat::Depth32Float,
+                depth_write_enabled: Some(false),
+                depth_compare: Some(wgpu::CompareFunction::Always),
+                stencil: wgpu::StencilState::default(),
+                bias: wgpu::DepthBiasState::default(),
+            }),
+            multisample: wgpu::MultisampleState::default(),
+            multiview_mask: None,
+            cache: pipeline_cache_ref,
+        });
+
+        let terrain_fx_shader_src = resolve_shader_includes(include_str!(
+            "../../../../src/shaders/vis_synthwave_terrain_fx.wgsl"
+        ));
+        let terrain_fx_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("Synthwave Terrain FX Shader"),
+            source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Owned(terrain_fx_shader_src)),
+        });
+
+        let terrain_fx_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("Synthwave Terrain Additive FX Pipeline"),
+            layout: Some(&racer_pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &terrain_fx_shader,
+                entry_point: Some("vs_fx"),
+                buffers: &[],
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &terrain_fx_shader,
+                entry_point: Some("fs_fx"),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: wgpu::TextureFormat::Rgba16Float,
+                    blend: Some(wgpu::BlendState {
+                        color: wgpu::BlendComponent {
+                            src_factor: wgpu::BlendFactor::One,
+                            dst_factor: wgpu::BlendFactor::One,
+                            operation: wgpu::BlendOperation::Add,
+                        },
+                        alpha: wgpu::BlendComponent::OVER,
+                    }),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                strip_index_format: None,
+                front_face: wgpu::FrontFace::Ccw,
+                cull_mode: None,
+                polygon_mode: wgpu::PolygonMode::Fill,
+                unclipped_depth: false,
+                conservative: false,
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: wgpu::TextureFormat::Depth32Float,
+                depth_write_enabled: Some(false),
+                depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                stencil: wgpu::StencilState::default(),
+                bias: wgpu::DepthBiasState::default(),
+            }),
+            multisample: wgpu::MultisampleState::default(),
+            multiview_mask: None,
+            cache: pipeline_cache_ref,
+        });
+
+        let terrain_pixel_shader_src = resolve_shader_includes(include_str!(
+            "../../../../src/shaders/vis_synthwave_terrain_pixel.wgsl"
+        ));
+        let terrain_pixel_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("Synthwave Terrain Retro Pixel Shader"),
+            source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Owned(terrain_pixel_shader_src)),
+        });
+
+        let terrain_pixel_pipeline =
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("Synthwave Terrain Retro Pixel Pipeline"),
+                layout: Some(&racer_pipeline_layout),
+                vertex: wgpu::VertexState {
+                    module: &terrain_pixel_shader,
+                    entry_point: Some("vs_main"),
+                    buffers: &[],
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &terrain_pixel_shader,
                     entry_point: Some("fs_main"),
                     targets: &[Some(wgpu::ColorTargetState {
                         format: config.format,
@@ -3723,6 +3872,9 @@ impl VulkanEngine {
             biolum_ocean_pipeline: None,
             synthwave_sky_pipeline,
             synthwave_pixel_pipeline,
+            terrain_sky_pipeline,
+            terrain_fx_pipeline,
+            terrain_pixel_pipeline,
             racer_sim,
             last_racer_params,
             racer_params_buffer,

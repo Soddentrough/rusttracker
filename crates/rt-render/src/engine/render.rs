@@ -352,6 +352,15 @@ impl VulkanEngine {
                 let is_room_vis = state.visualizer_mode == 31;
                 let racer_time = wrap_host_phase_time(self.play_time);
                 let active_racer_cam = types::synthwave_racer_auto_camera(self.play_time);
+                let terrain_cam = if state.visualizer_mode == 13 {
+                    Some(types::compute_synthwave_terrain_camera(
+                        racer_time,
+                        aspect,
+                        self.last_racer_params.audio_bands[0],
+                    ))
+                } else {
+                    None
+                };
                 let racer_cam = if state.visualizer_mode == 14 {
                     let (eye, target, up, base_cam_fov) =
                         types::compute_synthwave_racer_camera(racer_time, aspect, active_racer_cam);
@@ -364,7 +373,7 @@ impl VulkanEngine {
                 };
                 let base_fov = if is_room_vis {
                     64.0_f32.to_radians()
-                } else if let Some((_, _, _, fov_deg)) = racer_cam {
+                } else if let Some((_, _, _, fov_deg)) = terrain_cam.or(racer_cam) {
                     fov_deg.to_radians()
                 } else {
                     48.0_f32.to_radians()
@@ -375,7 +384,7 @@ impl VulkanEngine {
                 {
                     base_fov
                 } else if state.visualizer_mode == 13 && aspect < 1.35 {
-                    (48.0 * (1.35 / aspect.clamp(0.70, 1.35)))
+                    (base_fov.to_degrees() * (1.35 / aspect.clamp(0.70, 1.35)))
                         .min(76.0)
                         .to_radians()
                 } else if aspect < 1.0 {
@@ -392,7 +401,7 @@ impl VulkanEngine {
                     let (eye, target, up) =
                         compute_biolum_camera(self.play_time, state.biolum_top_down);
                     glam::camera::rh::view::look_at_mat4(eye, target, up)
-                } else if let Some((eye, target, up, _)) = racer_cam {
+                } else if let Some((eye, target, up, _)) = terrain_cam.or(racer_cam) {
                     glam::camera::rh::view::look_at_mat4(eye, target, up)
                 } else if state.visualizer_mode == 19 {
                     let vu_t = ((aspect - 0.85) / 0.40).clamp(0.0, 1.0);
@@ -437,7 +446,22 @@ impl VulkanEngine {
                     0,
                     bytemuck::cast_slice(&[camera_uniforms]),
                 );
-                if let Some((eye, _, _, fov_deg)) = racer_cam {
+                if let Some((eye, _, _, fov_deg)) = terrain_cam {
+                    let is_eclipse =
+                        state.terrain_mode == crate::state::SynthwaveTerrainMode::SolarEclipse;
+                    self.last_racer_params.cam_pos = [eye.x, eye.y, eye.z, fov_deg];
+                    self.last_racer_params.flags = [
+                        racer_time,
+                        state.terrain_mode as u32 as f32,
+                        if is_eclipse { 0.44 } else { 0.36 },
+                        aspect,
+                    ];
+                    self.queue.write_buffer(
+                        &self.racer_params_buffer,
+                        0,
+                        bytemuck::cast_slice(&[self.last_racer_params]),
+                    );
+                } else if let Some((eye, _, _, fov_deg)) = racer_cam {
                     self.last_racer_params.cam_pos = [eye.x, eye.y, eye.z, fov_deg];
                     self.last_racer_params.flags[0] = racer_time;
                     self.last_racer_params.flags[1] = active_racer_cam as u32 as f32;
@@ -916,10 +940,18 @@ impl VulkanEngine {
             let mode_idx = state
                 .current_visualizer_idx
                 .min(self.render_pipelines.len() - 1);
-            if vis_def.id == 14 && state.racer_mode == crate::state::SynthwaveRacerMode::OutRunPixel
+            if (vis_def.id == 14
+                && state.racer_mode == crate::state::SynthwaveRacerMode::OutRunPixel)
+                || (vis_def.id == 13
+                    && state.terrain_mode == crate::state::SynthwaveTerrainMode::RetroPixel)
             {
+                let is_terrain = vis_def.id == 13;
                 let mut pixel_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                    label: Some("Racer OutRun Pixel Pass"),
+                    label: Some(if is_terrain {
+                        "Terrain Retro Pixel Pass"
+                    } else {
+                        "Racer OutRun Pixel Pass"
+                    }),
                     color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                         view: &view,
                         resolve_target: None,
@@ -940,18 +972,27 @@ impl VulkanEngine {
                 });
                 pixel_pass.set_viewport(vp_x, vp_y, vp_w, vp_h, 0.0, 1.0);
                 pixel_pass.set_scissor_rect(vp_x as u32, vp_y as u32, vp_w as u32, vp_h as u32);
-                pixel_pass.set_pipeline(&self.synthwave_pixel_pipeline);
+                pixel_pass.set_pipeline(if is_terrain {
+                    &self.terrain_pixel_pipeline
+                } else {
+                    &self.synthwave_pixel_pipeline
+                });
                 pixel_pass.set_bind_group(0, &self.uniform_bind_group, &[]);
                 pixel_pass.set_bind_group(1, &self.camera_bind_group, &[]);
                 pixel_pass.set_bind_group(2, &self.racer_bind_group, &[]);
                 pixel_pass.draw(0..3, 0..1);
-            } else if vis_def.id == 14 {
-                // 5-pass HDR + additive FX + half-res bloom + composite pipeline
+            } else if vis_def.id == 14 || vis_def.id == 13 {
+                // Shared 5-pass HDR + additive FX + half-res bloom + composite pipeline (IDs 13 & 14)
                 const RACER_HDR_CLEAR_COLOR: wgpu::Color = wgpu::Color::BLACK;
+                let is_terrain = vis_def.id == 13;
                 {
                     let mut racer_hdr_pass =
                         encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                            label: Some("Racer HDR 3D Pass"),
+                            label: Some(if is_terrain {
+                                "Terrain HDR 3D Pass"
+                            } else {
+                                "Racer HDR 3D Pass"
+                            }),
                             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                                 view: &self.racer_hdr_view,
                                 resolve_target: None,
@@ -991,13 +1032,17 @@ impl VulkanEngine {
                     );
 
                     // Sky
-                    racer_hdr_pass.set_pipeline(&self.synthwave_sky_pipeline);
+                    racer_hdr_pass.set_pipeline(if is_terrain {
+                        &self.terrain_sky_pipeline
+                    } else {
+                        &self.synthwave_sky_pipeline
+                    });
                     racer_hdr_pass.set_bind_group(0, &self.uniform_bind_group, &[]);
                     racer_hdr_pass.set_bind_group(1, &self.camera_bind_group, &[]);
                     racer_hdr_pass.set_bind_group(2, &self.racer_bind_group, &[]);
                     racer_hdr_pass.draw(0..3, 0..1);
 
-                    // Player car + highway + scenery
+                    // Primary 3D mesh (120×120 canyon grid for ID 13; car + highway + scenery for ID 14)
                     if let Some(vis_pipeline) = self.render_pipelines[mode_idx].as_ref() {
                         racer_hdr_pass.set_pipeline(vis_pipeline);
                     }
@@ -1018,31 +1063,56 @@ impl VulkanEngine {
                         racer_hdr_pass.draw_indexed(0..mesh.index_count, 0, 0..*instances);
                     }
 
-                    // Rival coupes
-                    if let Some(rival_pipe) = &self.racer_rival_pipeline {
-                        racer_hdr_pass.set_pipeline(rival_pipe);
+                    if is_terrain {
+                        // Streetlamps (16 instances)
+                        racer_hdr_pass.set_pipeline(&self.lamp_pipeline);
+                        racer_hdr_pass.set_bind_group(0, &self.uniform_bind_group, &[]);
+                        racer_hdr_pass.set_bind_group(1, &self.camera_bind_group, &[]);
+                        racer_hdr_pass.set_bind_group(2, &self.racer_bind_group, &[]);
+                        racer_hdr_pass.set_vertex_buffer(0, self.lamp_vertex_buffer.slice(..));
+                        racer_hdr_pass.set_index_buffer(
+                            self.lamp_index_buffer.slice(..),
+                            wgpu::IndexFormat::Uint32,
+                        );
+                        racer_hdr_pass.draw_indexed(0..self.lamp_index_count, 0, 0..16);
+
+                        // Additive HDR FX quads (lamp cones, god-rays, embers)
+                        racer_hdr_pass.set_pipeline(&self.terrain_fx_pipeline);
                         racer_hdr_pass.set_bind_group(0, &self.uniform_bind_group, &[]);
                         racer_hdr_pass.set_bind_group(1, &self.camera_bind_group, &[]);
                         racer_hdr_pass.set_bind_group(2, &self.racer_bind_group, &[]);
                         racer_hdr_pass
-                            .set_vertex_buffer(0, self.racer_rival_mesh.vertex_buffer.slice(..));
-                        racer_hdr_pass.set_index_buffer(
-                            self.racer_rival_mesh.index_buffer.slice(..),
-                            wgpu::IndexFormat::Uint32,
-                        );
-                        racer_hdr_pass.draw_indexed(
-                            0..self.racer_rival_mesh.index_count,
-                            0,
-                            0..RACER_RIVAL_COUNT as u32,
-                        );
-                    }
+                            .draw(0..RACER_FX_VERTICES_PER_QUAD, 0..TERRAIN_FX_INSTANCE_COUNT);
+                    } else {
+                        // Rival coupes
+                        if let Some(rival_pipe) = &self.racer_rival_pipeline {
+                            racer_hdr_pass.set_pipeline(rival_pipe);
+                            racer_hdr_pass.set_bind_group(0, &self.uniform_bind_group, &[]);
+                            racer_hdr_pass.set_bind_group(1, &self.camera_bind_group, &[]);
+                            racer_hdr_pass.set_bind_group(2, &self.racer_bind_group, &[]);
+                            racer_hdr_pass.set_vertex_buffer(
+                                0,
+                                self.racer_rival_mesh.vertex_buffer.slice(..),
+                            );
+                            racer_hdr_pass.set_index_buffer(
+                                self.racer_rival_mesh.index_buffer.slice(..),
+                                wgpu::IndexFormat::Uint32,
+                            );
+                            racer_hdr_pass.draw_indexed(
+                                0..self.racer_rival_mesh.index_count,
+                                0,
+                                0..RACER_RIVAL_COUNT as u32,
+                            );
+                        }
 
-                    // Additive HDR FX quads
-                    racer_hdr_pass.set_pipeline(&self.racer_fx_pipeline);
-                    racer_hdr_pass.set_bind_group(0, &self.uniform_bind_group, &[]);
-                    racer_hdr_pass.set_bind_group(1, &self.camera_bind_group, &[]);
-                    racer_hdr_pass.set_bind_group(2, &self.racer_bind_group, &[]);
-                    racer_hdr_pass.draw(0..RACER_FX_VERTICES_PER_QUAD, 0..RACER_FX_INSTANCE_COUNT);
+                        // Additive HDR FX quads
+                        racer_hdr_pass.set_pipeline(&self.racer_fx_pipeline);
+                        racer_hdr_pass.set_bind_group(0, &self.uniform_bind_group, &[]);
+                        racer_hdr_pass.set_bind_group(1, &self.camera_bind_group, &[]);
+                        racer_hdr_pass.set_bind_group(2, &self.racer_bind_group, &[]);
+                        racer_hdr_pass
+                            .draw(0..RACER_FX_VERTICES_PER_QUAD, 0..RACER_FX_INSTANCE_COUNT);
+                    }
                 }
 
                 // Pass 2: Bloom Extract + H
@@ -1117,7 +1187,11 @@ impl VulkanEngine {
                 // Pass 5: Composite onto swapchain
                 {
                     let mut comp = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                        label: Some("Racer Composite Pass"),
+                        label: Some(if is_terrain {
+                            "Terrain Composite Pass"
+                        } else {
+                            "Racer Composite Pass"
+                        }),
                         color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                             view: &view,
                             resolve_target: None,
@@ -1259,16 +1333,6 @@ impl VulkanEngine {
                             wgpu::IndexFormat::Uint32,
                         );
                         render_pass_3d.draw_indexed_indirect(&self.splash_indirect_args_buffer, 0);
-                    }
-
-                    if vis_def.id == 13 {
-                        render_pass_3d.set_pipeline(&self.lamp_pipeline);
-                        render_pass_3d.set_vertex_buffer(0, self.lamp_vertex_buffer.slice(..));
-                        render_pass_3d.set_index_buffer(
-                            self.lamp_index_buffer.slice(..),
-                            wgpu::IndexFormat::Uint32,
-                        );
-                        render_pass_3d.draw_indexed(0..self.lamp_index_count, 0, 0..16);
                     }
                 }
             }

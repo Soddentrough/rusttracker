@@ -1438,8 +1438,8 @@ fn test_gamepad_l2_r2_scrub_no_hud_collision_and_l3_r3_bindings() {
     }
     let shared_wgsl = total_wgsl - standalone_wgsl;
     assert_eq!(shared_wgsl, 2);
-    assert_eq!(standalone_wgsl, 38);
-    assert_eq!(total_wgsl, 40);
+    assert_eq!(standalone_wgsl, 41);
+    assert_eq!(total_wgsl, 43);
 
     let vis_count = crate::state::VISUALIZERS.len();
     let vis_review = include_str!("../VIS_REVIEW.md");
@@ -1815,7 +1815,7 @@ fn test_cli_matches_visualizer_spec_and_absolutize_ipc_paths() {
 
 #[test]
 fn test_visualizer_variant_cycling_touch_and_controller_stick() {
-    use crate::state::{FlipDiscMode, SynthwaveRacerMode};
+    use crate::state::{FlipDiscMode, SynthwaveRacerMode, SynthwaveTerrainMode};
     use crate::touch::{TouchEvent, TouchGesture, TouchGestureController, TouchPhase};
 
     let mut state = AppState::new("test.mod".to_string());
@@ -1823,6 +1823,24 @@ fn test_visualizer_variant_cycling_touch_and_controller_stick() {
     // 1. Unsupported visualizer returns false
     state.visualizer_mode = 0;
     assert!(!state.cycle_visualizer_variant(true));
+
+    // 1b. Synthwave Terrain mode cycling (ID 13: OutRunTwilight -> SolarEclipse -> RetroPixel)
+    state.visualizer_mode = 13;
+    assert_eq!(state.terrain_mode, SynthwaveTerrainMode::OutRunTwilight);
+    assert!(state.cycle_visualizer_variant(true));
+    assert_eq!(state.terrain_mode, SynthwaveTerrainMode::SolarEclipse);
+    assert_eq!(state.osd_text.as_deref(), Some("Terrain: Solar Eclipse"));
+    assert!(state.cycle_visualizer_variant(true));
+    assert_eq!(state.terrain_mode, SynthwaveTerrainMode::RetroPixel);
+    assert_eq!(state.osd_text.as_deref(), Some("Terrain: Retro Pixel"));
+    assert!(state.cycle_visualizer_variant(true));
+    assert_eq!(state.terrain_mode, SynthwaveTerrainMode::OutRunTwilight);
+    assert_eq!(state.osd_text.as_deref(), Some("Terrain: OutRun Twilight"));
+    assert!(state.cycle_visualizer_variant(false));
+    assert_eq!(state.terrain_mode, SynthwaveTerrainMode::RetroPixel);
+    assert_eq!(state.osd_text.as_deref(), Some("Terrain: Retro Pixel"));
+    assert!(state.cycle_visualizer_variant(true));
+    assert_eq!(state.terrain_mode, SynthwaveTerrainMode::OutRunTwilight);
 
     // 2. Synthwave 3D Racer style toggle (ID 14: Standard <-> OutRunPixel only)
     state.visualizer_mode = 14;

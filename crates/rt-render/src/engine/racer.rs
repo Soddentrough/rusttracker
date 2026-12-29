@@ -1,8 +1,9 @@
-use crate::state::SynthwaveRacerCamera;
+use crate::state::{SynthwaveRacerCamera, SynthwaveTerrainMode};
 use std::f32::consts::TAU;
 
 pub const RACER_RIVAL_COUNT: usize = 6;
 pub const RACER_FX_INSTANCE_COUNT: u32 = 64;
+pub const TERRAIN_FX_INSTANCE_COUNT: u32 = 48;
 pub const RACER_FX_VERTICES_PER_QUAD: u32 = 6;
 pub const RACER_TRAVEL_LOOP_LEN: f32 = 4680.0;
 
@@ -104,6 +105,78 @@ impl RacerParams {
             rivals,
         }
     }
+
+    /// Deterministic `RacerParams` builder for Visualizer 13 (`Synthwave Terrain`) static snapshots & tests.
+    #[allow(clippy::too_many_arguments)]
+    pub fn for_terrain_static(
+        cam_z: f32,
+        smooth_time: f32,
+        eye: glam::Vec3,
+        fov_deg: f32,
+        mode: SynthwaveTerrainMode,
+        aspect: f32,
+        bass_pulse: f32,
+        mid_pulse: f32,
+        treble_pulse: f32,
+    ) -> Self {
+        let t = if smooth_time.is_finite() {
+            smooth_time
+        } else {
+            0.0
+        };
+        let cz = if cam_z.is_finite() {
+            cam_z.rem_euclid(6000.0)
+        } else {
+            0.0
+        };
+        let asp = if aspect.is_finite() && aspect > 0.0 {
+            aspect.clamp(0.25, 6.0)
+        } else {
+            16.0 / 9.0
+        };
+        let bass = bass_pulse.clamp(0.0, 1.5);
+        let mid = mid_pulse.clamp(0.0, 1.5);
+        let treble = treble_pulse.clamp(0.0, 1.5);
+
+        let is_eclipse = mode == SynthwaveTerrainMode::SolarEclipse;
+        let bloom_intensity = if is_eclipse { 0.44 } else { 0.36 };
+        let kick_onset = (bass * 0.65).clamp(0.0, 1.0);
+        let bpm = 124.0_f32;
+        let beat_phase = (t * (bpm / 60.0)).rem_euclid(1.0);
+        let shockwave_phase = (t * 0.65).rem_euclid(1.0);
+        let lightning_flash = if is_eclipse { 0.55 } else { 0.14 };
+
+        let cam_sway_x = (t * 0.17).sin() * 0.55;
+        let cam_hover_y = 1.65 + (t * 0.28).sin() * 0.22;
+        let cam_roll_rad = (t * 0.13).sin() * 0.015;
+        let meteor_seed = 0.37;
+
+        let aurora_phase = t * 0.22;
+        let godray_energy = (0.35 + mid * 0.65 + bass * 0.25).clamp(0.0, 1.5);
+        let mountain_energy = (0.35 + bass * 0.55 + mid * 0.35).clamp(0.0, 1.5);
+        let boost_energy = (bass * 0.70 + kick_onset * 0.30).clamp(0.0, 1.5);
+
+        // 4 visible shooting stars + 2 inactive slots for clean deterministic sky showcase
+        let meteors: [[f32; 4]; RACER_RIVAL_COUNT] = [
+            [-0.78, 0.54, 0.32, 1.0],
+            [0.64, 0.48, 0.58, -1.0],
+            [-0.32, 0.61, 0.18, 1.0],
+            [0.92, 0.36, 0.44, -1.0],
+            [0.10, 0.52, -1.0, 1.0],
+            [-0.55, 0.40, -1.0, -1.0],
+        ];
+
+        Self {
+            audio_bands: [bass, kick_onset, mid, treble],
+            stereo_bpm: [bass * 0.85, bass * 0.80, bpm / 140.0, beat_phase],
+            track_motion: [cz, 38.0, shockwave_phase, lightning_flash],
+            car_pose: [cam_sway_x, cam_hover_y, cam_roll_rad, meteor_seed],
+            car_wheels: [aurora_phase, godray_energy, mountain_energy, boost_energy],
+            cam_pos: [eye.x, eye.y, eye.z, fov_deg],
+            flags: [t, mode as u32 as f32, bloom_intensity, asp],
+            rivals: meteors,
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -138,6 +211,14 @@ pub struct RacerSimState {
     roll_rad: f32,
     pitch_rad: f32,
     rivals: [RivalState; RACER_RIVAL_COUNT],
+    // Terrain-specific simulation state (reuses audio envelopes above)
+    shockwave_phase: f32,
+    lightning_flash: f32,
+    lightning_cooldown: f32,
+    aurora_phase: f32,
+    meteor_cooldown: f32,
+    meteor_seq: u32,
+    meteors: [[f32; 4]; RACER_RIVAL_COUNT],
 }
 
 impl Default for RacerSimState {
@@ -197,6 +278,13 @@ impl Default for RacerSimState {
                     palette_id: 5.0,
                 },
             ],
+            shockwave_phase: 1.0,
+            lightning_flash: 0.0,
+            lightning_cooldown: 0.0,
+            aurora_phase: 0.0,
+            meteor_cooldown: 0.0,
+            meteor_seq: 1,
+            meteors: [[0.0, 0.45, -1.0, 1.0]; RACER_RIVAL_COUNT],
         }
     }
 }
@@ -383,6 +471,196 @@ impl RacerSimState {
             rivals: rivals_packed,
         }
     }
+
+    #[inline]
+    fn terrain_hash01(seed: u32) -> f32 {
+        let mut x = seed.wrapping_mul(747_796_405).wrapping_add(2_891_336_453);
+        x = ((x >> ((x >> 28).wrapping_add(4))) ^ x).wrapping_mul(277_803_737);
+        x = (x >> 22) ^ x;
+        (x & 0x00FF_FFFF) as f32 / 16_777_216.0
+    }
+
+    /// Steps audio-reactive simulation state for Visualizer 13 (`Synthwave Terrain`),
+    /// reusing the 208-byte `RacerParams` uniform contract.
+    #[allow(clippy::too_many_arguments)]
+    pub fn step_terrain(
+        &mut self,
+        spectrum: &[f32],
+        stereo_lr: [f32; 2],
+        bpm: i32,
+        dt: f32,
+        is_playing: bool,
+        cam_z: f32,
+        wrapped_time: f32,
+        mode: SynthwaveTerrainMode,
+        aspect: f32,
+        eye: glam::Vec3,
+        fov_deg: f32,
+    ) -> RacerParams {
+        let dt_clamped = if dt.is_finite() {
+            dt.clamp(0.0, 0.05)
+        } else {
+            0.0
+        };
+        let t = if wrapped_time.is_finite() {
+            wrapped_time
+        } else {
+            0.0
+        };
+        let cz = if cam_z.is_finite() {
+            cam_z.rem_euclid(6000.0)
+        } else {
+            0.0
+        };
+        let asp = if aspect.is_finite() && aspect > 0.0 {
+            aspect.clamp(0.25, 6.0)
+        } else {
+            16.0 / 9.0
+        };
+
+        let sub_raw = Self::band_energy(spectrum, 1, 6, 72.0);
+        let mid_raw = Self::band_energy(spectrum, 18, 48, 56.0);
+        let treble_raw = Self::band_energy(spectrum, 64, 160, 48.0);
+        let left_raw = if stereo_lr[0].is_finite() {
+            stereo_lr[0].clamp(0.0, 1.5)
+        } else {
+            0.0
+        };
+        let right_raw = if stereo_lr[1].is_finite() {
+            stereo_lr[1].clamp(0.0, 1.5)
+        } else {
+            0.0
+        };
+
+        let mut kick_triggered = false;
+        if dt_clamped > 0.0 {
+            self.sub_bass_env = Self::smooth_env(self.sub_bass_env, sub_raw, 18.0, 6.0, dt_clamped);
+            self.sub_bass_slow =
+                Self::smooth_env(self.sub_bass_slow, sub_raw, 3.2, 2.4, dt_clamped);
+            self.mid_env = Self::smooth_env(self.mid_env, mid_raw, 14.0, 5.2, dt_clamped);
+            self.treble_env = Self::smooth_env(self.treble_env, treble_raw, 20.0, 7.5, dt_clamped);
+            self.left_env = Self::smooth_env(self.left_env, left_raw, 16.0, 6.0, dt_clamped);
+            self.right_env = Self::smooth_env(self.right_env, right_raw, 16.0, 6.0, dt_clamped);
+
+            self.kick_cooldown = (self.kick_cooldown - dt_clamped).max(0.0);
+            let transient = sub_raw - self.sub_bass_slow;
+            if is_playing && transient > 0.14 && sub_raw > 0.25 && self.kick_cooldown <= 0.0 {
+                self.kick_onset = (transient * 2.4).clamp(0.45, 1.0);
+                self.kick_cooldown = 0.18;
+                kick_triggered = true;
+            } else {
+                self.kick_onset = (self.kick_onset * (-7.5 * dt_clamped).exp()).clamp(0.0, 1.0);
+            }
+
+            let boost_target = if is_playing {
+                (self.sub_bass_env * 0.55 + self.kick_onset * 0.65).clamp(0.0, 1.35)
+            } else {
+                0.0
+            };
+            self.boost_energy =
+                Self::smooth_env(self.boost_energy, boost_target, 9.0, 3.2, dt_clamped);
+        }
+
+        let effective_bpm = if (40..=260).contains(&bpm) {
+            bpm as f32
+        } else {
+            120.0
+        };
+        let bpm_norm = (effective_bpm / 140.0).clamp(0.0, 2.0);
+        let is_eclipse = mode == SynthwaveTerrainMode::SolarEclipse;
+
+        if dt_clamped > 0.0 {
+            if is_playing {
+                self.beat_phase =
+                    (self.beat_phase + (effective_bpm / 60.0) * dt_clamped).rem_euclid(1.0);
+                self.aurora_phase = (self.aurora_phase
+                    + dt_clamped * (0.18 + self.mid_env * 0.26 + self.treble_env * 0.14))
+                    .rem_euclid(TAU * 100.0);
+            }
+
+            // Expanding kick shockwave halo / terrain scanline wave (0..1)
+            if kick_triggered {
+                self.shockwave_phase = 0.0;
+            } else if self.shockwave_phase < 1.0 {
+                self.shockwave_phase = (self.shockwave_phase + dt_clamped * 0.92).min(1.0);
+            }
+
+            // Sheet lightning flashes (intense in SolarEclipse, subtle atmospheric pulse in Twilight)
+            self.lightning_cooldown = (self.lightning_cooldown - dt_clamped).max(0.0);
+            if is_playing && kick_triggered && self.lightning_cooldown <= 0.0 {
+                let threshold = if is_eclipse { 0.42 } else { 0.68 };
+                if self.kick_onset >= threshold || self.treble_env > 0.45 {
+                    self.lightning_flash = if is_eclipse { 0.95 } else { 0.38 };
+                    self.lightning_cooldown = if is_eclipse { 0.45 } else { 1.4 };
+                }
+            } else {
+                let decay = if is_eclipse { 5.2 } else { 6.5 };
+                self.lightning_flash =
+                    (self.lightning_flash * (-decay * dt_clamped).exp()).clamp(0.0, 1.0);
+            }
+
+            // Advance active shooting stars / meteors and spawn on treble energy
+            self.meteor_cooldown = (self.meteor_cooldown - dt_clamped).max(0.0);
+            for m in &mut self.meteors {
+                if m[2] >= 0.0 {
+                    m[2] += dt_clamped * 0.85;
+                    if m[2] > 1.0 {
+                        m[2] = -1.0;
+                    }
+                }
+            }
+            if is_playing && self.meteor_cooldown <= 0.0 {
+                let spawn_rate = self.treble_env > 0.24 || self.mid_env > 0.50;
+                if spawn_rate && let Some(slot) = self.meteors.iter_mut().find(|m| m[2] < 0.0) {
+                    let s0 = Self::terrain_hash01(self.meteor_seq.wrapping_mul(3).wrapping_add(1));
+                    let s1 = Self::terrain_hash01(self.meteor_seq.wrapping_mul(3).wrapping_add(2));
+                    let s2 = Self::terrain_hash01(self.meteor_seq.wrapping_mul(3).wrapping_add(3));
+                    self.meteor_seq = self.meteor_seq.wrapping_add(1);
+                    let start_az = -1.2 + s0 * 2.4;
+                    let start_elev = 0.22 + s1 * 0.46;
+                    let dir_sign = if s2 < 0.5 { -1.0 } else { 1.0 };
+                    *slot = [start_az, start_elev, 0.0, dir_sign];
+                    self.meteor_cooldown = if self.treble_env > 0.55 { 0.42 } else { 1.15 };
+                }
+            }
+        }
+
+        let scroll_speed = if is_playing {
+            28.0 + self.boost_energy * 22.0
+        } else {
+            0.0
+        };
+        let cam_sway_x = (t * 0.17).sin() * 0.55;
+        let cam_hover_y = 1.65 + (t * 0.28).sin() * 0.22;
+        let cam_roll_rad = (t * 0.13).sin() * 0.015;
+        let meteor_seed = Self::terrain_hash01(self.meteor_seq);
+
+        let godray_energy = (0.30 + self.mid_env * 0.65 + self.kick_onset * 0.35).clamp(0.0, 1.5);
+        let mountain_energy =
+            (0.32 + self.sub_bass_env * 0.55 + self.mid_env * 0.35).clamp(0.0, 1.5);
+        let bloom_intensity = if is_eclipse { 0.44 } else { 0.36 };
+
+        RacerParams {
+            audio_bands: [
+                self.sub_bass_env,
+                self.kick_onset,
+                self.mid_env,
+                self.treble_env,
+            ],
+            stereo_bpm: [self.left_env, self.right_env, bpm_norm, self.beat_phase],
+            track_motion: [cz, scroll_speed, self.shockwave_phase, self.lightning_flash],
+            car_pose: [cam_sway_x, cam_hover_y, cam_roll_rad, meteor_seed],
+            car_wheels: [
+                self.aurora_phase,
+                godray_energy,
+                mountain_energy,
+                self.boost_energy,
+            ],
+            cam_pos: [eye.x, eye.y, eye.z, fov_deg],
+            flags: [t, mode as u32 as f32, bloom_intensity, asp],
+            rivals: self.meteors,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -488,5 +766,87 @@ mod tests {
         assert!(last.car_pose[3] >= -0.018 - 1e-5 && last.car_pose[3] <= 0.0);
         assert_eq!(last.flags[2], 0.32);
         assert_eq!(last.flags[3], 1.0);
+    }
+
+    #[test]
+    fn test_terrain_static_and_step_contract() {
+        let eye = glam::Vec3::new(0.1, 1.7, -2.0);
+        let tw = RacerParams::for_terrain_static(
+            123.5,
+            2.4,
+            eye,
+            49.5,
+            SynthwaveTerrainMode::OutRunTwilight,
+            16.0 / 9.0,
+            0.7,
+            0.5,
+            0.4,
+        );
+        let tw_b = RacerParams::for_terrain_static(
+            123.5,
+            2.4,
+            eye,
+            49.5,
+            SynthwaveTerrainMode::OutRunTwilight,
+            16.0 / 9.0,
+            0.7,
+            0.5,
+            0.4,
+        );
+        assert_eq!(bytemuck::bytes_of(&tw), bytemuck::bytes_of(&tw_b));
+        assert_eq!(tw.flags[1], 0.0);
+        assert_eq!(tw.flags[2], 0.36);
+
+        let ec = RacerParams::for_terrain_static(
+            123.5,
+            2.4,
+            eye,
+            49.5,
+            SynthwaveTerrainMode::SolarEclipse,
+            16.0 / 9.0,
+            0.7,
+            0.5,
+            0.4,
+        );
+        assert_eq!(ec.flags[1], 1.0);
+        assert_eq!(ec.flags[2], 0.44);
+
+        let mut sim = RacerSimState::default();
+        let mut spec = vec![0.0_f32; 1024];
+        for b in spec.iter_mut().take(10) {
+            *b = 90.0;
+        }
+        for b in spec.iter_mut().skip(20).take(24) {
+            *b = 55.0;
+        }
+        for b in spec.iter_mut().skip(70).take(48) {
+            *b = 48.0;
+        }
+        let mut out = RacerParams::default();
+        for i in 0..45 {
+            out = sim.step_terrain(
+                &spec,
+                [0.7, 0.6],
+                128,
+                1.0 / 60.0,
+                true,
+                (i as f32) * 0.5,
+                (i as f32) * (1.0 / 60.0),
+                SynthwaveTerrainMode::SolarEclipse,
+                16.0 / 9.0,
+                eye,
+                49.5,
+            );
+        }
+        for f in bytemuck::cast_slice::<RacerParams, f32>(std::slice::from_ref(&out)) {
+            assert!(f.is_finite(), "Non-finite terrain sim value: {f}");
+        }
+        assert!(out.track_motion[0] >= 0.0 && out.track_motion[0] < 6000.0);
+        assert!((0.0..=1.0).contains(&out.track_motion[2]));
+        assert!((0.0..=1.0).contains(&out.track_motion[3]));
+        assert!(
+            out.rivals.iter().any(|m| m[2] >= 0.0),
+            "Expected treble-triggered meteor"
+        );
     }
 }

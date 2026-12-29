@@ -346,6 +346,41 @@ pub fn synthwave_racer_auto_camera(play_time: f64) -> crate::state::SynthwaveRac
 pub const BIOLUM_PARTICLE_COUNT: u32 = 36_864;
 pub const BIOLUM_WORKGROUPS: u32 = 144;
 
+/// Computes meditative floating canyon highway camera `(eye, target, up, fov_deg)`
+/// for Visualizer 13 (`Synthwave Terrain`).
+pub fn compute_synthwave_terrain_camera(
+    smooth_time: f32,
+    aspect: f32,
+    bass_boost: f32,
+) -> (glam::Vec3, glam::Vec3, glam::Vec3, f32) {
+    let t = if smooth_time.is_finite() {
+        smooth_time
+    } else {
+        0.0
+    };
+    let _asp = if aspect.is_finite() && aspect > 0.0 {
+        aspect
+    } else {
+        16.0 / 9.0
+    };
+    let bass = if bass_boost.is_finite() {
+        bass_boost.clamp(0.0, 1.5)
+    } else {
+        0.0
+    };
+    let eye_x = (t * 0.17).sin() * 0.55;
+    let eye_y = 1.65 + (t * 0.28).sin() * 0.22;
+    let eye_z = -2.0;
+    let roll = (t * 0.13).sin() * 0.015;
+    let fov_deg = 48.0 + bass * 3.5;
+    (
+        glam::Vec3::new(eye_x, eye_y, eye_z),
+        glam::Vec3::new(eye_x * 0.35, 1.80, 40.0),
+        glam::Vec3::new(roll.sin(), roll.cos(), 0.0),
+        fov_deg,
+    )
+}
+
 /// Computes lateral lane sway `(sway_x, roll_rad)` for Visualizer 14 (`Synthwave 3D Racer`).
 #[inline]
 pub fn synthwave_racer_car_sway(smooth_time: f32) -> (f32, f32) {

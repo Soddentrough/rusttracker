@@ -373,6 +373,48 @@ async fn run_perf_test() {
         immediate_size: 0,
     });
 
+    let racer_bench_bgl = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
+        label: Some("Racer/Terrain Bench BGL"),
+        entries: &[BindGroupLayoutEntry {
+            binding: 0,
+            visibility: ShaderStages::VERTEX | ShaderStages::FRAGMENT,
+            ty: BindingType::Buffer {
+                ty: BufferBindingType::Uniform,
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
+            count: None,
+        }],
+    });
+    let racer_bench_params_buf = device.create_buffer(&BufferDescriptor {
+        label: Some("Racer/Terrain Bench Params Buffer"),
+        size: std::mem::size_of::<engine::RacerParams>() as u64,
+        usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    queue.write_buffer(
+        &racer_bench_params_buf,
+        0,
+        bytemuck::cast_slice(&[engine::RacerParams::default()]),
+    );
+    let racer_bench_bind_group = device.create_bind_group(&BindGroupDescriptor {
+        label: Some("Racer/Terrain Bench Bind Group"),
+        layout: &racer_bench_bgl,
+        entries: &[BindGroupEntry {
+            binding: 0,
+            resource: racer_bench_params_buf.as_entire_binding(),
+        }],
+    });
+    let racer_bench_pipeline_layout = device.create_pipeline_layout(&PipelineLayoutDescriptor {
+        label: Some("Racer/Terrain Bench Pipeline Layout"),
+        bind_group_layouts: &[
+            Some(&bind_group_layout),
+            Some(&camera_bind_group_layout),
+            Some(&racer_bench_bgl),
+        ],
+        immediate_size: 0,
+    });
+
     let biolum_render_pipeline_layout = device.create_pipeline_layout(&PipelineLayoutDescriptor {
         label: Some("Biolum Render Pipeline Layout"),
         bind_group_layouts: &[
@@ -972,6 +1014,8 @@ async fn run_perf_test() {
             &flip_disc_render_pipeline_layout
         } else if matches!(vis_def.id, 6 | 7 | 16 | 28 | 33) {
             &fluid_score_render_pipeline_layout
+        } else if matches!(vis_def.id, 13 | 14) {
+            &racer_bench_pipeline_layout
         } else if is_3d {
             &render_pipeline_layout_3d
         } else {
@@ -1128,7 +1172,7 @@ async fn run_perf_test() {
         let lamp_pipeline = if vis_def.id == 13 {
             Some(device.create_render_pipeline(&RenderPipelineDescriptor {
                 label: Some("Lamp Render Pipeline"),
-                layout: Some(&render_pipeline_layout_3d),
+                layout: Some(&racer_bench_pipeline_layout),
                 vertex: VertexState {
                     module: &shader_module,
                     entry_point: Some("vs_lamp"),
@@ -1204,6 +1248,9 @@ async fn run_perf_test() {
                         rp.set_bind_group(2, &camera_bind_group, &[]);
                     } else {
                         rp.set_bind_group(1, &camera_bind_group, &[]);
+                        if matches!(vis_def.id, 13 | 14) {
+                            rp.set_bind_group(2, &racer_bench_bind_group, &[]);
+                        }
                     }
                     if vis_def.id == 20 {
                         if let Some(bg_p) = &biolum_bg_pipeline {
@@ -1332,6 +1379,9 @@ async fn run_perf_test() {
                         rp.set_bind_group(2, &camera_bind_group, &[]);
                     } else {
                         rp.set_bind_group(1, &camera_bind_group, &[]);
+                        if matches!(vis_def.id, 13 | 14) {
+                            rp.set_bind_group(2, &racer_bench_bind_group, &[]);
+                        }
                     }
                     if vis_def.id == 20 {
                         if let Some(bg_p) = &biolum_bg_pipeline {
@@ -7357,6 +7407,1187 @@ fn test_synthwave_racer_cameras_and_lighting() {
         assert!(
             !error_caught.load(std::sync::atomic::Ordering::SeqCst),
             "WGPU validation error was triggered during Synthwave Racer test!"
+        );
+    });
+}
+
+#[test]
+fn test_synthwave_terrain_modes_and_lighting() {
+    pollster::block_on(async {
+        let instance = Instance::new(InstanceDescriptor {
+            backends: Backends::PRIMARY,
+            flags: InstanceFlags::default(),
+            backend_options: BackendOptions::default(),
+            display: None,
+            memory_budget_thresholds: MemoryBudgetThresholds::default(),
+        });
+
+        let adapter = match instance
+            .request_adapter(&RequestAdapterOptions {
+                power_preference: PowerPreference::HighPerformance,
+                compatible_surface: None,
+                force_fallback_adapter: false,
+                apply_limit_buckets: false,
+            })
+            .await
+        {
+            Ok(a) => a,
+            Err(_) => {
+                println!("Skipping Synthwave Terrain GPU test: No GPU adapter available.");
+                return;
+            }
+        };
+
+        let timestamp_supported = adapter.features().contains(Features::TIMESTAMP_QUERY);
+        let req_features = if timestamp_supported {
+            Features::TIMESTAMP_QUERY
+        } else {
+            Features::empty()
+        };
+
+        let (device, queue) = match adapter
+            .request_device(&DeviceDescriptor {
+                label: Some("Synthwave Terrain Test Device"),
+                required_features: req_features,
+                required_limits: Limits::default(),
+                memory_hints: MemoryHints::default(),
+                ..Default::default()
+            })
+            .await
+        {
+            Ok(dq) => dq,
+            Err(e) => {
+                println!("Skipping Synthwave Terrain GPU test: Failed to request device: {e:?}");
+                return;
+            }
+        };
+
+        let error_caught = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let err_clone = error_caught.clone();
+        device.on_uncaptured_error(std::sync::Arc::new(move |err| {
+            eprintln!("WGPU uncaptured error in Synthwave Terrain test: {err:?}");
+            err_clone.store(true, std::sync::atomic::Ordering::SeqCst);
+        }));
+
+        let color_format = TextureFormat::Rgba8UnormSrgb;
+        let hdr_format = TextureFormat::Rgba16Float;
+        let sky_src = resolve_shader_includes(include_str!(
+            "../src/shaders/vis_synthwave_terrain_sky.wgsl"
+        ));
+        let terrain_src =
+            resolve_shader_includes(include_str!("../src/shaders/vis_synthwave.wgsl"));
+        let fx_src =
+            resolve_shader_includes(include_str!("../src/shaders/vis_synthwave_terrain_fx.wgsl"));
+        let post_src =
+            resolve_shader_includes(include_str!("../src/shaders/vis_synthwave_racer_post.wgsl"));
+        let pixel_src = resolve_shader_includes(include_str!(
+            "../src/shaders/vis_synthwave_terrain_pixel.wgsl"
+        ));
+
+        let sky_mod = device.create_shader_module(ShaderModuleDescriptor {
+            label: Some("Terrain Sky Test Shader"),
+            source: ShaderSource::Wgsl(std::borrow::Cow::Borrowed(&sky_src)),
+        });
+        let terrain_mod = device.create_shader_module(ShaderModuleDescriptor {
+            label: Some("Terrain 3D Test Shader"),
+            source: ShaderSource::Wgsl(std::borrow::Cow::Borrowed(&terrain_src)),
+        });
+        let fx_mod = device.create_shader_module(ShaderModuleDescriptor {
+            label: Some("Terrain FX Test Shader"),
+            source: ShaderSource::Wgsl(std::borrow::Cow::Borrowed(&fx_src)),
+        });
+        let post_mod = device.create_shader_module(ShaderModuleDescriptor {
+            label: Some("Terrain Post Test Shader"),
+            source: ShaderSource::Wgsl(std::borrow::Cow::Borrowed(&post_src)),
+        });
+        let pixel_mod = device.create_shader_module(ShaderModuleDescriptor {
+            label: Some("Terrain Pixel Test Shader"),
+            source: ShaderSource::Wgsl(std::borrow::Cow::Borrowed(&pixel_src)),
+        });
+
+        let audio_bgl = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
+            label: Some("Terrain Audio BGL"),
+            entries: &[
+                BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: ShaderStages::VERTEX | ShaderStages::FRAGMENT,
+                    ty: BindingType::Buffer {
+                        ty: BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: ShaderStages::VERTEX | ShaderStages::FRAGMENT,
+                    ty: BindingType::Texture {
+                        sample_type: TextureSampleType::Float { filterable: false },
+                        view_dimension: TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+            ],
+        });
+        let cam_bgl = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
+            label: Some("Terrain Cam BGL"),
+            entries: &[BindGroupLayoutEntry {
+                binding: 0,
+                visibility: ShaderStages::VERTEX | ShaderStages::FRAGMENT,
+                ty: BindingType::Buffer {
+                    ty: BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            }],
+        });
+        let params_bgl = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
+            label: Some("Terrain Params BGL"),
+            entries: &[BindGroupLayoutEntry {
+                binding: 0,
+                visibility: ShaderStages::VERTEX | ShaderStages::FRAGMENT,
+                ty: BindingType::Buffer {
+                    ty: BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            }],
+        });
+
+        let uniform_buf = device.create_buffer(&BufferDescriptor {
+            label: Some("Terrain Audio Uniforms"),
+            size: std::mem::size_of::<engine::AudioUniforms>() as u64,
+            usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let cam_buf = device.create_buffer(&BufferDescriptor {
+            label: Some("Terrain Camera Uniforms"),
+            size: std::mem::size_of::<engine::CameraUniforms>() as u64,
+            usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let params_buf = device.create_buffer(&BufferDescriptor {
+            label: Some("Terrain Params Uniforms"),
+            size: std::mem::size_of::<engine::RacerParams>() as u64,
+            usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+
+        // Populated 256×1024 R32Float history texture so mountain ridges dance realistically
+        let hist_w = 256u32;
+        let hist_h = 1024u32;
+        let mut hist_data = vec![0.0_f32; (hist_w * hist_h) as usize];
+        for row in 0..hist_h {
+            let rf = row as f32;
+            for col in 0..hist_w {
+                let cf = col as f32;
+                let wave = ((cf * 0.085 + rf * 0.06).sin().abs() * 0.6
+                    + (cf * 0.21 - rf * 0.04).cos().abs() * 0.4)
+                    * (0.55 + 0.45 * (rf * 0.025).sin());
+                hist_data[(row * hist_w + col) as usize] = wave.clamp(0.0, 1.0);
+            }
+        }
+        let history_tex = device.create_texture(&TextureDescriptor {
+            label: Some("Terrain Test History Tex"),
+            size: Extent3d {
+                width: hist_w,
+                height: hist_h,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: TextureDimension::D2,
+            format: TextureFormat::R32Float,
+            usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        queue.write_texture(
+            TexelCopyTextureInfo {
+                texture: &history_tex,
+                mip_level: 0,
+                origin: Origin3d::ZERO,
+                aspect: TextureAspect::All,
+            },
+            bytemuck::cast_slice(&hist_data),
+            TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(hist_w * 4),
+                rows_per_image: Some(hist_h),
+            },
+            Extent3d {
+                width: hist_w,
+                height: hist_h,
+                depth_or_array_layers: 1,
+            },
+        );
+        let history_view = history_tex.create_view(&TextureViewDescriptor::default());
+
+        let audio_bg = device.create_bind_group(&BindGroupDescriptor {
+            label: Some("Terrain Audio BG"),
+            layout: &audio_bgl,
+            entries: &[
+                BindGroupEntry {
+                    binding: 0,
+                    resource: uniform_buf.as_entire_binding(),
+                },
+                BindGroupEntry {
+                    binding: 2,
+                    resource: BindingResource::TextureView(&history_view),
+                },
+            ],
+        });
+        let cam_bg = device.create_bind_group(&BindGroupDescriptor {
+            label: Some("Terrain Cam BG"),
+            layout: &cam_bgl,
+            entries: &[BindGroupEntry {
+                binding: 0,
+                resource: cam_buf.as_entire_binding(),
+            }],
+        });
+        let params_bg = device.create_bind_group(&BindGroupDescriptor {
+            label: Some("Terrain Params BG"),
+            layout: &params_bgl,
+            entries: &[BindGroupEntry {
+                binding: 0,
+                resource: params_buf.as_entire_binding(),
+            }],
+        });
+
+        let layout_3d = device.create_pipeline_layout(&PipelineLayoutDescriptor {
+            label: Some("Terrain 3D Test Layout"),
+            bind_group_layouts: &[Some(&audio_bgl), Some(&cam_bgl), Some(&params_bgl)],
+            immediate_size: 0,
+        });
+
+        let sky_pipe = device.create_render_pipeline(&RenderPipelineDescriptor {
+            label: Some("Terrain Sky Test Pipe"),
+            layout: Some(&layout_3d),
+            vertex: VertexState {
+                module: &sky_mod,
+                entry_point: Some("vs_main"),
+                buffers: &[],
+                compilation_options: Default::default(),
+            },
+            fragment: Some(FragmentState {
+                module: &sky_mod,
+                entry_point: Some("fs_main"),
+                targets: &[Some(ColorTargetState {
+                    format: hdr_format,
+                    blend: Some(BlendState::REPLACE),
+                    write_mask: ColorWrites::ALL,
+                })],
+                compilation_options: Default::default(),
+            }),
+            primitive: PrimitiveState::default(),
+            depth_stencil: Some(DepthStencilState {
+                format: TextureFormat::Depth32Float,
+                depth_write_enabled: Some(false),
+                depth_compare: Some(CompareFunction::Always),
+                stencil: StencilState::default(),
+                bias: DepthBiasState::default(),
+            }),
+            multisample: MultisampleState::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+
+        let vertex_buffers = [Some(engine::Vertex::desc())];
+        let terrain_pipe = device.create_render_pipeline(&RenderPipelineDescriptor {
+            label: Some("Terrain Grid Test Pipe"),
+            layout: Some(&layout_3d),
+            vertex: VertexState {
+                module: &terrain_mod,
+                entry_point: Some("vs_main_3d"),
+                buffers: &vertex_buffers,
+                compilation_options: Default::default(),
+            },
+            fragment: Some(FragmentState {
+                module: &terrain_mod,
+                entry_point: Some("fs_main"),
+                targets: &[Some(ColorTargetState {
+                    format: hdr_format,
+                    blend: Some(BlendState::REPLACE),
+                    write_mask: ColorWrites::ALL,
+                })],
+                compilation_options: Default::default(),
+            }),
+            primitive: PrimitiveState {
+                topology: PrimitiveTopology::TriangleList,
+                strip_index_format: None,
+                front_face: FrontFace::Ccw,
+                cull_mode: None,
+                polygon_mode: PolygonMode::Fill,
+                unclipped_depth: false,
+                conservative: false,
+            },
+            depth_stencil: Some(DepthStencilState {
+                format: TextureFormat::Depth32Float,
+                depth_write_enabled: Some(true),
+                depth_compare: Some(CompareFunction::LessEqual),
+                stencil: StencilState::default(),
+                bias: DepthBiasState::default(),
+            }),
+            multisample: MultisampleState::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+        let lamp_pipe = device.create_render_pipeline(&RenderPipelineDescriptor {
+            label: Some("Terrain Lamp Test Pipe"),
+            layout: Some(&layout_3d),
+            vertex: VertexState {
+                module: &terrain_mod,
+                entry_point: Some("vs_lamp"),
+                buffers: &vertex_buffers,
+                compilation_options: Default::default(),
+            },
+            fragment: Some(FragmentState {
+                module: &terrain_mod,
+                entry_point: Some("fs_lamp"),
+                targets: &[Some(ColorTargetState {
+                    format: hdr_format,
+                    blend: Some(BlendState::REPLACE),
+                    write_mask: ColorWrites::ALL,
+                })],
+                compilation_options: Default::default(),
+            }),
+            primitive: PrimitiveState {
+                topology: PrimitiveTopology::TriangleList,
+                strip_index_format: None,
+                front_face: FrontFace::Ccw,
+                cull_mode: None,
+                polygon_mode: PolygonMode::Fill,
+                unclipped_depth: false,
+                conservative: false,
+            },
+            depth_stencil: Some(DepthStencilState {
+                format: TextureFormat::Depth32Float,
+                depth_write_enabled: Some(true),
+                depth_compare: Some(CompareFunction::LessEqual),
+                stencil: StencilState::default(),
+                bias: DepthBiasState::default(),
+            }),
+            multisample: MultisampleState::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+        let fx_pipe = device.create_render_pipeline(&RenderPipelineDescriptor {
+            label: Some("Terrain FX Test Pipe"),
+            layout: Some(&layout_3d),
+            vertex: VertexState {
+                module: &fx_mod,
+                entry_point: Some("vs_fx"),
+                buffers: &[],
+                compilation_options: Default::default(),
+            },
+            fragment: Some(FragmentState {
+                module: &fx_mod,
+                entry_point: Some("fs_fx"),
+                targets: &[Some(ColorTargetState {
+                    format: hdr_format,
+                    blend: Some(BlendState {
+                        color: BlendComponent {
+                            src_factor: BlendFactor::One,
+                            dst_factor: BlendFactor::One,
+                            operation: BlendOperation::Add,
+                        },
+                        alpha: BlendComponent::OVER,
+                    }),
+                    write_mask: ColorWrites::ALL,
+                })],
+                compilation_options: Default::default(),
+            }),
+            primitive: PrimitiveState::default(),
+            depth_stencil: Some(DepthStencilState {
+                format: TextureFormat::Depth32Float,
+                depth_write_enabled: Some(false),
+                depth_compare: Some(CompareFunction::LessEqual),
+                stencil: StencilState::default(),
+                bias: DepthBiasState::default(),
+            }),
+            multisample: MultisampleState::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+        let pixel_pipe = device.create_render_pipeline(&RenderPipelineDescriptor {
+            label: Some("Terrain Pixel Test Pipe"),
+            layout: Some(&layout_3d),
+            vertex: VertexState {
+                module: &pixel_mod,
+                entry_point: Some("vs_main"),
+                buffers: &[],
+                compilation_options: Default::default(),
+            },
+            fragment: Some(FragmentState {
+                module: &pixel_mod,
+                entry_point: Some("fs_main"),
+                targets: &[Some(ColorTargetState {
+                    format: color_format,
+                    blend: Some(BlendState::REPLACE),
+                    write_mask: ColorWrites::ALL,
+                })],
+                compilation_options: Default::default(),
+            }),
+            primitive: PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: MultisampleState::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+
+        let post_bgl = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
+            label: Some("Terrain Post Test BGL"),
+            entries: &[
+                BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: ShaderStages::FRAGMENT,
+                    ty: BindingType::Texture {
+                        sample_type: TextureSampleType::Float { filterable: true },
+                        view_dimension: TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: ShaderStages::FRAGMENT,
+                    ty: BindingType::Texture {
+                        sample_type: TextureSampleType::Float { filterable: true },
+                        view_dimension: TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: ShaderStages::FRAGMENT,
+                    ty: BindingType::Sampler(SamplerBindingType::Filtering),
+                    count: None,
+                },
+                BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: ShaderStages::VERTEX | ShaderStages::FRAGMENT,
+                    ty: BindingType::Buffer {
+                        ty: BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+            ],
+        });
+        let post_layout = device.create_pipeline_layout(&PipelineLayoutDescriptor {
+            label: Some("Terrain Post Test Layout"),
+            bind_group_layouts: &[Some(&post_bgl)],
+            immediate_size: 0,
+        });
+        let post_sampler = device.create_sampler(&SamplerDescriptor {
+            label: Some("Terrain Post Test Sampler"),
+            address_mode_u: AddressMode::ClampToEdge,
+            address_mode_v: AddressMode::ClampToEdge,
+            address_mode_w: AddressMode::ClampToEdge,
+            mag_filter: FilterMode::Linear,
+            min_filter: FilterMode::Linear,
+            mipmap_filter: MipmapFilterMode::Nearest,
+            ..Default::default()
+        });
+        let make_post_pipe = |label: &str, fs_entry: &str, format: TextureFormat| {
+            device.create_render_pipeline(&RenderPipelineDescriptor {
+                label: Some(label),
+                layout: Some(&post_layout),
+                vertex: VertexState {
+                    module: &post_mod,
+                    entry_point: Some("vs_post"),
+                    buffers: &[],
+                    compilation_options: Default::default(),
+                },
+                fragment: Some(FragmentState {
+                    module: &post_mod,
+                    entry_point: Some(fs_entry),
+                    targets: &[Some(ColorTargetState {
+                        format,
+                        blend: Some(BlendState::REPLACE),
+                        write_mask: ColorWrites::ALL,
+                    })],
+                    compilation_options: Default::default(),
+                }),
+                primitive: PrimitiveState::default(),
+                depth_stencil: None,
+                multisample: MultisampleState::default(),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
+        let bloom_extract_pipe =
+            make_post_pipe("Terrain Bloom Extract+H", "fs_bloom_extract_h", hdr_format);
+        let bloom_v_pipe = make_post_pipe("Terrain Bloom V", "fs_bloom_v", hdr_format);
+        let bloom_h2_pipe = make_post_pipe("Terrain Bloom H2", "fs_bloom_h2", hdr_format);
+        let composite_pipe = make_post_pipe("Terrain Composite", "fs_composite", color_format);
+
+        // Build 120×120 grid matching Geometry::Grid { width: 120, depth: 120 }
+        let gw = 120u32;
+        let gd = 120u32;
+        let mut gverts = Vec::with_capacity(((gw + 1) * (gd + 1)) as usize);
+        let mut ginds = Vec::with_capacity((gw * gd * 6) as usize);
+        for z in 0..=gd {
+            for x in 0..=gw {
+                gverts.push(engine::Vertex {
+                    position: [x as f32 - gw as f32 / 2.0, 0.0, z as f32 - gd as f32 / 2.0],
+                    normal: [0.0, 1.0, 0.0],
+                    tex_coords: [x as f32 / gw as f32, z as f32 / gd as f32],
+                });
+            }
+        }
+        for z in 0..gd {
+            for x in 0..gw {
+                let s = z * (gw + 1) + x;
+                ginds.extend_from_slice(&[s, s + 1, s + gw + 1, s + 1, s + gw + 2, s + gw + 1]);
+            }
+        }
+        let gvbuf = device.create_buffer(&BufferDescriptor {
+            label: Some("Terrain Grid Verts"),
+            size: (gverts.len() * std::mem::size_of::<engine::Vertex>()) as u64,
+            usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        queue.write_buffer(&gvbuf, 0, bytemuck::cast_slice(&gverts));
+        let gibuf = device.create_buffer(&BufferDescriptor {
+            label: Some("Terrain Grid Indices"),
+            size: (ginds.len() * std::mem::size_of::<u32>()) as u64,
+            usage: BufferUsages::INDEX | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        queue.write_buffer(&gibuf, 0, bytemuck::cast_slice(&ginds));
+        let gidx_count = ginds.len() as u32;
+
+        let (lverts, linds) = engine::generate_lamp_mesh();
+        let lvbuf = device.create_buffer(&BufferDescriptor {
+            label: Some("Terrain Lamp Verts"),
+            size: (lverts.len() * std::mem::size_of::<engine::Vertex>()) as u64,
+            usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        queue.write_buffer(&lvbuf, 0, bytemuck::cast_slice(&lverts));
+        let libuf = device.create_buffer(&BufferDescriptor {
+            label: Some("Terrain Lamp Indices"),
+            size: (linds.len() * std::mem::size_of::<u32>()) as u64,
+            usage: BufferUsages::INDEX | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        queue.write_buffer(&libuf, 0, bytemuck::cast_slice(&linds));
+        let lidx_count = linds.len() as u32;
+
+        let make_rt = |label: &str, tw: u32, th: u32| {
+            device
+                .create_texture(&TextureDescriptor {
+                    label: Some(label),
+                    size: Extent3d {
+                        width: tw.max(1),
+                        height: th.max(1),
+                        depth_or_array_layers: 1,
+                    },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: TextureDimension::D2,
+                    format: hdr_format,
+                    usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
+                    view_formats: &[],
+                })
+                .create_view(&TextureViewDescriptor::default())
+        };
+        let make_post_bg = |label: &str, src: &TextureView, bloom: &TextureView| {
+            device.create_bind_group(&BindGroupDescriptor {
+                label: Some(label),
+                layout: &post_bgl,
+                entries: &[
+                    BindGroupEntry {
+                        binding: 0,
+                        resource: BindingResource::TextureView(src),
+                    },
+                    BindGroupEntry {
+                        binding: 1,
+                        resource: BindingResource::TextureView(bloom),
+                    },
+                    BindGroupEntry {
+                        binding: 2,
+                        resource: BindingResource::Sampler(&post_sampler),
+                    },
+                    BindGroupEntry {
+                        binding: 3,
+                        resource: params_buf.as_entire_binding(),
+                    },
+                ],
+            })
+        };
+
+        let snapshot_dir = std::env::var("RT_SAVE_TERRAIN_SNAPSHOT_DIR").ok();
+        if let Some(dir) = &snapshot_dir {
+            std::fs::create_dir_all(dir).expect("Failed to create terrain snapshot dir");
+        }
+
+        let w = 1280u32;
+        let h = 720u32;
+        let aspect = w as f32 / h as f32;
+        let smooth_time = 2.6_f32;
+        let cam_z = 140.0_f32;
+        let (eye, target, up, fov_deg) =
+            engine::compute_synthwave_terrain_camera(smooth_time, aspect, 0.75);
+        let proj =
+            glam::camera::rh::proj::opengl::perspective(fov_deg.to_radians(), aspect, 0.1, 1000.0);
+        let view = glam::camera::rh::view::look_at_mat4(eye, target, up);
+        let cu = engine::CameraUniforms {
+            view_matrix: view.to_cols_array_2d(),
+            proj_matrix: proj.to_cols_array_2d(),
+        };
+        queue.write_buffer(&cam_buf, 0, bytemuck::cast_slice(&[cu]));
+
+        let mut u: engine::AudioUniforms = bytemuck::Zeroable::zeroed();
+        u.mode = 13;
+        u.num_channels = 2;
+        u.num_spatial_channels = 2;
+        u.time = smooth_time;
+        u.smooth_time = smooth_time;
+        u.frame_dt = 1.0 / 60.0;
+        u.aspect_ratio = aspect;
+        u.history_cam_z = cam_z;
+        u.heatmap_row = 512;
+        u.channels[0] = 0.78;
+        u.channels[1] = 0.72;
+        for (i, bin) in u.spectrum.iter_mut().enumerate() {
+            let x = i as f32;
+            *bin = if i < 16 {
+                82.0 - x * 2.0
+            } else if i < 48 {
+                48.0 + (x * 0.35).sin() * 14.0
+            } else {
+                38.0 + (x * 0.25).cos() * 15.0
+            };
+        }
+
+        let hdr_view = make_rt("Terrain Test HDR", w, h);
+        let bloom_a_view = make_rt("Terrain Test Bloom A", w / 2, h / 2);
+        let bloom_b_view = make_rt("Terrain Test Bloom B", w / 2, h / 2);
+        let bg_extract = make_post_bg("Terrain Test BG Extract", &hdr_view, &hdr_view);
+        let bg_v = make_post_bg("Terrain Test BG V", &bloom_a_view, &hdr_view);
+        let bg_h2 = make_post_bg("Terrain Test BG H2", &bloom_b_view, &hdr_view);
+        let bg_comp = make_post_bg("Terrain Test BG Comp", &hdr_view, &bloom_a_view);
+        let depth_tex = device.create_texture(&TextureDescriptor {
+            label: Some("Terrain Test Depth"),
+            size: Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: TextureDimension::D2,
+            format: TextureFormat::Depth32Float,
+            usage: TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        });
+        let depth_view = depth_tex.create_view(&TextureViewDescriptor::default());
+        let color_tex = device.create_texture(&TextureDescriptor {
+            label: Some("Terrain Test Color"),
+            size: Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: TextureDimension::D2,
+            format: color_format,
+            usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let color_view = color_tex.create_view(&TextureViewDescriptor::default());
+        let padded_row_bytes = (w * 4).div_ceil(256) * 256;
+        let readback_buf = device.create_buffer(&BufferDescriptor {
+            label: Some("Terrain Test Readback"),
+            size: (padded_row_bytes * h) as u64,
+            usage: BufferUsages::MAP_READ | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+
+        let cases = [
+            (
+                state::SynthwaveTerrainMode::OutRunTwilight,
+                "terrain_twilight_16x9.png",
+            ),
+            (
+                state::SynthwaveTerrainMode::SolarEclipse,
+                "terrain_eclipse_16x9.png",
+            ),
+            (
+                state::SynthwaveTerrainMode::RetroPixel,
+                "terrain_pixel_16x9.png",
+            ),
+        ];
+
+        let mut mode_images: Vec<(state::SynthwaveTerrainMode, Vec<u8>)> = Vec::new();
+        for (mode, filename) in cases {
+            u.vis_variant = mode as u32;
+            queue.write_buffer(&uniform_buf, 0, bytemuck::cast_slice(&[u]));
+            let tp = engine::RacerParams::for_terrain_static(
+                cam_z,
+                smooth_time,
+                eye,
+                fov_deg,
+                mode,
+                aspect,
+                0.78,
+                0.56,
+                0.48,
+            );
+            queue.write_buffer(&params_buf, 0, bytemuck::cast_slice(&[tp]));
+
+            let mut enc = device.create_command_encoder(&CommandEncoderDescriptor::default());
+            if mode == state::SynthwaveTerrainMode::RetroPixel {
+                let mut pp = enc.begin_render_pass(&RenderPassDescriptor {
+                    label: Some("Terrain Test Pixel Pass"),
+                    color_attachments: &[Some(RenderPassColorAttachment {
+                        view: &color_view,
+                        resolve_target: None,
+                        ops: Operations {
+                            load: LoadOp::Clear(Color {
+                                r: 0.0,
+                                g: 1.0,
+                                b: 0.0,
+                                a: 1.0,
+                            }),
+                            store: StoreOp::Store,
+                        },
+                        depth_slice: None,
+                    })],
+                    depth_stencil_attachment: None,
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                    multiview_mask: None,
+                });
+                pp.set_pipeline(&pixel_pipe);
+                pp.set_bind_group(0, &audio_bg, &[]);
+                pp.set_bind_group(1, &cam_bg, &[]);
+                pp.set_bind_group(2, &params_bg, &[]);
+                pp.draw(0..3, 0..1);
+            } else {
+                {
+                    let mut rp = enc.begin_render_pass(&RenderPassDescriptor {
+                        label: Some("Terrain Test HDR 3D Pass"),
+                        color_attachments: &[Some(RenderPassColorAttachment {
+                            view: &hdr_view,
+                            resolve_target: None,
+                            ops: Operations {
+                                load: LoadOp::Clear(Color::BLACK),
+                                store: StoreOp::Store,
+                            },
+                            depth_slice: None,
+                        })],
+                        depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
+                            view: &depth_view,
+                            depth_ops: Some(Operations {
+                                load: LoadOp::Clear(1.0),
+                                store: StoreOp::Store,
+                            }),
+                            stencil_ops: None,
+                        }),
+                        timestamp_writes: None,
+                        occlusion_query_set: None,
+                        multiview_mask: None,
+                    });
+                    rp.set_pipeline(&sky_pipe);
+                    rp.set_bind_group(0, &audio_bg, &[]);
+                    rp.set_bind_group(1, &cam_bg, &[]);
+                    rp.set_bind_group(2, &params_bg, &[]);
+                    rp.draw(0..3, 0..1);
+
+                    rp.set_pipeline(&terrain_pipe);
+                    rp.set_vertex_buffer(0, gvbuf.slice(..));
+                    rp.set_index_buffer(gibuf.slice(..), IndexFormat::Uint32);
+                    rp.draw_indexed(0..gidx_count, 0, 0..1);
+
+                    rp.set_pipeline(&lamp_pipe);
+                    rp.set_vertex_buffer(0, lvbuf.slice(..));
+                    rp.set_index_buffer(libuf.slice(..), IndexFormat::Uint32);
+                    rp.draw_indexed(0..lidx_count, 0, 0..16);
+
+                    rp.set_pipeline(&fx_pipe);
+                    rp.draw(
+                        0..engine::RACER_FX_VERTICES_PER_QUAD,
+                        0..engine::TERRAIN_FX_INSTANCE_COUNT,
+                    );
+                }
+                for (label, target, pipe, bg) in [
+                    (
+                        "Terrain Test Bloom Extract+H",
+                        &bloom_a_view,
+                        &bloom_extract_pipe,
+                        &bg_extract,
+                    ),
+                    ("Terrain Test Bloom V", &bloom_b_view, &bloom_v_pipe, &bg_v),
+                    (
+                        "Terrain Test Bloom H2",
+                        &bloom_a_view,
+                        &bloom_h2_pipe,
+                        &bg_h2,
+                    ),
+                ] {
+                    let mut bp = enc.begin_render_pass(&RenderPassDescriptor {
+                        label: Some(label),
+                        color_attachments: &[Some(RenderPassColorAttachment {
+                            view: target,
+                            resolve_target: None,
+                            ops: Operations {
+                                load: LoadOp::Clear(Color::BLACK),
+                                store: StoreOp::Store,
+                            },
+                            depth_slice: None,
+                        })],
+                        depth_stencil_attachment: None,
+                        timestamp_writes: None,
+                        occlusion_query_set: None,
+                        multiview_mask: None,
+                    });
+                    bp.set_pipeline(pipe);
+                    bp.set_bind_group(0, bg, &[]);
+                    bp.draw(0..3, 0..1);
+                }
+                let mut cp = enc.begin_render_pass(&RenderPassDescriptor {
+                    label: Some("Terrain Test Composite"),
+                    color_attachments: &[Some(RenderPassColorAttachment {
+                        view: &color_view,
+                        resolve_target: None,
+                        ops: Operations {
+                            load: LoadOp::Clear(Color {
+                                r: 0.0,
+                                g: 1.0,
+                                b: 0.0,
+                                a: 1.0,
+                            }),
+                            store: StoreOp::Store,
+                        },
+                        depth_slice: None,
+                    })],
+                    depth_stencil_attachment: None,
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                    multiview_mask: None,
+                });
+                cp.set_pipeline(&composite_pipe);
+                cp.set_bind_group(0, &bg_comp, &[]);
+                cp.draw(0..3, 0..1);
+            }
+            enc.copy_texture_to_buffer(
+                TexelCopyTextureInfo {
+                    texture: &color_tex,
+                    mip_level: 0,
+                    origin: Origin3d::ZERO,
+                    aspect: TextureAspect::All,
+                },
+                TexelCopyBufferInfo {
+                    buffer: &readback_buf,
+                    layout: TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(padded_row_bytes),
+                        rows_per_image: Some(h),
+                    },
+                },
+                Extent3d {
+                    width: w,
+                    height: h,
+                    depth_or_array_layers: 1,
+                },
+            );
+            queue.submit(Some(enc.finish()));
+
+            let slice = readback_buf.slice(..);
+            let (tx, rx) = std::sync::mpsc::channel();
+            slice.map_async(MapMode::Read, move |r| tx.send(r).unwrap());
+            let _ = device.poll(PollType::Wait {
+                submission_index: None,
+                timeout: None,
+            });
+            rx.recv().unwrap().unwrap();
+            let mapped = slice.get_mapped_range().unwrap();
+            let mut rgba = Vec::with_capacity((w * h * 4) as usize);
+            for y in 0..h as usize {
+                let row_start = y * padded_row_bytes as usize;
+                rgba.extend_from_slice(&mapped[row_start..row_start + (w * 4) as usize]);
+            }
+            drop(mapped);
+            readback_buf.unmap();
+
+            if let Some(dir) = &snapshot_dir {
+                let out_path = std::path::Path::new(dir).join(filename);
+                image::save_buffer(&out_path, &rgba, w, h, image::ColorType::Rgba8)
+                    .expect("Failed to save terrain snapshot");
+            }
+
+            let mut sentinel_leaks = 0usize;
+            let mut luma_sum = 0.0_f64;
+            let mut luma_sq_sum = 0.0_f64;
+            for px in rgba.as_chunks::<4>().0 {
+                let [r, g, b, _] = *px;
+                if r == 0 && g == 255 && b == 0 {
+                    sentinel_leaks += 1;
+                }
+                let luma = (0.2126 * r as f64 + 0.7152 * g as f64 + 0.0722 * b as f64) / 255.0;
+                luma_sum += luma;
+                luma_sq_sum += luma * luma;
+            }
+            let n = (w * h) as f64;
+            let mean_luma = luma_sum / n;
+            let luma_std = (luma_sq_sum / n - mean_luma * mean_luma).max(0.0).sqrt();
+            println!(
+                "Terrain {filename} ({w}x{h}): mean_luma={mean_luma:.4}, std={luma_std:.4}, sentinel_leaks={sentinel_leaks}"
+            );
+            assert_eq!(sentinel_leaks, 0, "{filename} had green sentinel leaks");
+            assert!(
+                luma_std > 0.05,
+                "{filename} rendered too flat (luma_std={luma_std:.4})"
+            );
+            mode_images.push((mode, rgba));
+        }
+
+        // Pairwise diff check across all 3 modes
+        for i in 0..mode_images.len() {
+            for j in (i + 1)..mode_images.len() {
+                let (m1, ref img1) = mode_images[i];
+                let (m2, ref img2) = mode_images[j];
+                let diff: f64 = img1
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .zip(img2.as_chunks::<4>().0.iter())
+                    .map(|(a, b)| {
+                        ((a[0] as f64 - b[0] as f64).abs()
+                            + (a[1] as f64 - b[1] as f64).abs()
+                            + (a[2] as f64 - b[2] as f64).abs())
+                            / 3.0
+                    })
+                    .sum::<f64>()
+                    / (img1.len() / 4) as f64;
+                assert!(
+                    diff > 15.0,
+                    "Terrain modes {m1:?} and {m2:?} rendered too similarly (diff={diff:.2})"
+                );
+            }
+        }
+
+        if timestamp_supported {
+            let qs = device.create_query_set(&QuerySetDescriptor {
+                label: Some("Terrain Perf QS"),
+                ty: QueryType::Timestamp,
+                count: 2,
+            });
+            let res_buf = device.create_buffer(&BufferDescriptor {
+                label: Some("Terrain Perf Resolve"),
+                size: 16,
+                usage: BufferUsages::QUERY_RESOLVE | BufferUsages::COPY_SRC,
+                mapped_at_creation: false,
+            });
+            let ts_read_buf = device.create_buffer(&BufferDescriptor {
+                label: Some("Terrain Perf Read"),
+                size: 16,
+                usage: BufferUsages::MAP_READ | BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            let period = queue.get_timestamp_period();
+            let iters = 10;
+
+            for (mode, label) in [
+                (
+                    state::SynthwaveTerrainMode::OutRunTwilight,
+                    "OutRunTwilight 5-pass HDR",
+                ),
+                (
+                    state::SynthwaveTerrainMode::SolarEclipse,
+                    "SolarEclipse 5-pass HDR",
+                ),
+                (state::SynthwaveTerrainMode::RetroPixel, "RetroPixel 1-pass"),
+            ] {
+                u.vis_variant = mode as u32;
+                queue.write_buffer(&uniform_buf, 0, bytemuck::cast_slice(&[u]));
+                let tp = engine::RacerParams::for_terrain_static(
+                    cam_z,
+                    smooth_time,
+                    eye,
+                    fov_deg,
+                    mode,
+                    aspect,
+                    0.78,
+                    0.56,
+                    0.48,
+                );
+                queue.write_buffer(&params_buf, 0, bytemuck::cast_slice(&[tp]));
+
+                let mut sum_ms = 0.0_f32;
+                for _ in 0..iters {
+                    let mut enc =
+                        device.create_command_encoder(&CommandEncoderDescriptor::default());
+                    if mode == state::SynthwaveTerrainMode::RetroPixel {
+                        let mut pp = enc.begin_render_pass(&RenderPassDescriptor {
+                            label: Some("Terrain Perf Pixel"),
+                            color_attachments: &[Some(RenderPassColorAttachment {
+                                view: &color_view,
+                                resolve_target: None,
+                                ops: Operations {
+                                    load: LoadOp::Clear(Color::BLACK),
+                                    store: StoreOp::Store,
+                                },
+                                depth_slice: None,
+                            })],
+                            depth_stencil_attachment: None,
+                            timestamp_writes: Some(RenderPassTimestampWrites {
+                                query_set: &qs,
+                                beginning_of_pass_write_index: Some(0),
+                                end_of_pass_write_index: Some(1),
+                            }),
+                            occlusion_query_set: None,
+                            multiview_mask: None,
+                        });
+                        pp.set_pipeline(&pixel_pipe);
+                        pp.set_bind_group(0, &audio_bg, &[]);
+                        pp.set_bind_group(1, &cam_bg, &[]);
+                        pp.set_bind_group(2, &params_bg, &[]);
+                        pp.draw(0..3, 0..1);
+                    } else {
+                        {
+                            let mut rp = enc.begin_render_pass(&RenderPassDescriptor {
+                                label: Some("Terrain Perf HDR"),
+                                color_attachments: &[Some(RenderPassColorAttachment {
+                                    view: &hdr_view,
+                                    resolve_target: None,
+                                    ops: Operations {
+                                        load: LoadOp::Clear(Color::BLACK),
+                                        store: StoreOp::Store,
+                                    },
+                                    depth_slice: None,
+                                })],
+                                depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
+                                    view: &depth_view,
+                                    depth_ops: Some(Operations {
+                                        load: LoadOp::Clear(1.0),
+                                        store: StoreOp::Store,
+                                    }),
+                                    stencil_ops: None,
+                                }),
+                                timestamp_writes: Some(RenderPassTimestampWrites {
+                                    query_set: &qs,
+                                    beginning_of_pass_write_index: Some(0),
+                                    end_of_pass_write_index: None,
+                                }),
+                                occlusion_query_set: None,
+                                multiview_mask: None,
+                            });
+                            rp.set_pipeline(&sky_pipe);
+                            rp.set_bind_group(0, &audio_bg, &[]);
+                            rp.set_bind_group(1, &cam_bg, &[]);
+                            rp.set_bind_group(2, &params_bg, &[]);
+                            rp.draw(0..3, 0..1);
+
+                            rp.set_pipeline(&terrain_pipe);
+                            rp.set_vertex_buffer(0, gvbuf.slice(..));
+                            rp.set_index_buffer(gibuf.slice(..), IndexFormat::Uint32);
+                            rp.draw_indexed(0..gidx_count, 0, 0..1);
+
+                            rp.set_pipeline(&lamp_pipe);
+                            rp.set_vertex_buffer(0, lvbuf.slice(..));
+                            rp.set_index_buffer(libuf.slice(..), IndexFormat::Uint32);
+                            rp.draw_indexed(0..lidx_count, 0, 0..16);
+
+                            rp.set_pipeline(&fx_pipe);
+                            rp.draw(
+                                0..engine::RACER_FX_VERTICES_PER_QUAD,
+                                0..engine::TERRAIN_FX_INSTANCE_COUNT,
+                            );
+                        }
+                        for (blabel, target, pipe, bg) in [
+                            ("Extract+H", &bloom_a_view, &bloom_extract_pipe, &bg_extract),
+                            ("V", &bloom_b_view, &bloom_v_pipe, &bg_v),
+                            ("H2", &bloom_a_view, &bloom_h2_pipe, &bg_h2),
+                        ] {
+                            let mut bp = enc.begin_render_pass(&RenderPassDescriptor {
+                                label: Some(blabel),
+                                color_attachments: &[Some(RenderPassColorAttachment {
+                                    view: target,
+                                    resolve_target: None,
+                                    ops: Operations {
+                                        load: LoadOp::Clear(Color::BLACK),
+                                        store: StoreOp::Store,
+                                    },
+                                    depth_slice: None,
+                                })],
+                                depth_stencil_attachment: None,
+                                timestamp_writes: None,
+                                occlusion_query_set: None,
+                                multiview_mask: None,
+                            });
+                            bp.set_pipeline(pipe);
+                            bp.set_bind_group(0, bg, &[]);
+                            bp.draw(0..3, 0..1);
+                        }
+                        let mut cp = enc.begin_render_pass(&RenderPassDescriptor {
+                            label: Some("Terrain Perf Composite"),
+                            color_attachments: &[Some(RenderPassColorAttachment {
+                                view: &color_view,
+                                resolve_target: None,
+                                ops: Operations {
+                                    load: LoadOp::Clear(Color::BLACK),
+                                    store: StoreOp::Store,
+                                },
+                                depth_slice: None,
+                            })],
+                            depth_stencil_attachment: None,
+                            timestamp_writes: Some(RenderPassTimestampWrites {
+                                query_set: &qs,
+                                beginning_of_pass_write_index: None,
+                                end_of_pass_write_index: Some(1),
+                            }),
+                            occlusion_query_set: None,
+                            multiview_mask: None,
+                        });
+                        cp.set_pipeline(&composite_pipe);
+                        cp.set_bind_group(0, &bg_comp, &[]);
+                        cp.draw(0..3, 0..1);
+                    }
+                    enc.resolve_query_set(&qs, 0..2, &res_buf, 0);
+                    enc.copy_buffer_to_buffer(&res_buf, 0, &ts_read_buf, 0, 16);
+                    queue.submit(Some(enc.finish()));
+                    let _ = device.poll(PollType::Wait {
+                        submission_index: None,
+                        timeout: None,
+                    });
+                    let slice = ts_read_buf.slice(..);
+                    let (tx, rx) = std::sync::mpsc::channel();
+                    slice.map_async(MapMode::Read, move |r| tx.send(r).unwrap());
+                    let _ = device.poll(PollType::Wait {
+                        submission_index: None,
+                        timeout: None,
+                    });
+                    rx.recv().unwrap().unwrap();
+                    let data = slice.get_mapped_range().unwrap();
+                    let s = u64::from_le_bytes(data[0..8].try_into().unwrap());
+                    let e = u64::from_le_bytes(data[8..16].try_into().unwrap());
+                    drop(data);
+                    ts_read_buf.unmap();
+                    if e > s {
+                        sum_ms += ((e - s) as f32 * period) / 1_000_000.0;
+                    }
+                }
+                let avg_ms = sum_ms / iters as f32;
+                println!("Synthwave Terrain {label} 1280x720 GPU render: {avg_ms:.3} ms");
+                assert!(
+                    avg_ms < 0.700,
+                    "Synthwave Terrain {label} exceeded 0.700ms budget: {avg_ms:.3} ms"
+                );
+            }
+        }
+
+        assert!(
+            !error_caught.load(std::sync::atomic::Ordering::SeqCst),
+            "WGPU validation error was triggered during Synthwave Terrain test!"
         );
     });
 }

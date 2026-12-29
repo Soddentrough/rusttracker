@@ -33,7 +33,8 @@ impl VulkanEngine {
                 source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Borrowed(source.as_str())),
             });
 
-        let (layout, vertex_buffers, primitive, vs_entry) = if vis_def.id == 14 {
+        let (layout, vertex_buffers, primitive, vs_entry) = if vis_def.id == 14 || vis_def.id == 13
+        {
             (
                 &self.racer_pipeline_layout,
                 vec![Some(Vertex::desc())],
@@ -156,7 +157,7 @@ impl VulkanEngine {
             }
         };
 
-        let target_format = if vis_def.id == 14 {
+        let target_format = if vis_def.id == 14 || vis_def.id == 13 {
             wgpu::TextureFormat::Rgba16Float
         } else {
             self.config.format
@@ -290,7 +291,7 @@ impl VulkanEngine {
                     .device
                     .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                         label: Some("Lamp Render Pipeline"),
-                        layout: Some(&self.render_pipeline_layout_3d),
+                        layout: Some(&self.racer_pipeline_layout),
                         vertex: wgpu::VertexState {
                             module: &shader,
                             entry_point: Some("vs_lamp"),
@@ -301,7 +302,7 @@ impl VulkanEngine {
                             module: &shader,
                             entry_point: Some("fs_lamp"),
                             targets: &[Some(wgpu::ColorTargetState {
-                                format: self.config.format,
+                                format: wgpu::TextureFormat::Rgba16Float,
                                 blend: Some(wgpu::BlendState::REPLACE),
                                 write_mask: wgpu::ColorWrites::ALL,
                             })],

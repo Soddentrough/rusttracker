@@ -480,7 +480,7 @@ pub const VISUALIZERS: &[VisualizerDef] = &[
         id: 13,
         name: "Synthwave Terrain",
         filename: "vis_synthwave.wgsl",
-        description: "Retro 80s wireframe landscape",
+        description: "Audio-reactive synthwave canyon, living sky & highway ('c' cycles mode)",
         pipeline_type: PipelineType::Mesh3D {
             geometry: Geometry::Grid {
                 width: 120,
@@ -493,7 +493,7 @@ pub const VISUALIZERS: &[VisualizerDef] = &[
         requires_resynth: false,
         requires_flip_water: false,
         requires_acoustic_waves: false,
-        heavy_shader: true,
+        heavy_shader: false,
     },
     VisualizerDef {
         id: 14,
@@ -832,6 +832,49 @@ impl SynthwaveRacerCamera {
             Self::LowWheel => "Low Wheel-Well",
             Self::Hood => "Hood / Driver",
             Self::Helicopter => "Helicopter Orbit",
+        }
+    }
+}
+
+/// Visual style mode for Synthwave Terrain (Visualizer 13), cycled with `c`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum SynthwaveTerrainMode {
+    /// Warm magenta/cyan canyon highway beneath an OutRun twilight sun & aurora.
+    #[default]
+    OutRunTwilight,
+    /// Electric cyan/ultraviolet canyon beneath a plasma solar eclipse & sheet lightning.
+    SolarEclipse,
+    /// Bespoke 240p retro pixel-art synthwave canyon highway (driverless).
+    RetroPixel,
+}
+
+impl SynthwaveTerrainMode {
+    pub const ALL: [Self; 3] = [Self::OutRunTwilight, Self::SolarEclipse, Self::RetroPixel];
+
+    #[inline]
+    pub const fn next(self) -> Self {
+        match self {
+            Self::OutRunTwilight => Self::SolarEclipse,
+            Self::SolarEclipse => Self::RetroPixel,
+            Self::RetroPixel => Self::OutRunTwilight,
+        }
+    }
+
+    #[inline]
+    pub const fn prev(self) -> Self {
+        match self {
+            Self::OutRunTwilight => Self::RetroPixel,
+            Self::SolarEclipse => Self::OutRunTwilight,
+            Self::RetroPixel => Self::SolarEclipse,
+        }
+    }
+
+    #[inline]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::OutRunTwilight => "OutRun Twilight",
+            Self::SolarEclipse => "Solar Eclipse",
+            Self::RetroPixel => "Retro Pixel",
         }
     }
 }
@@ -1417,6 +1460,7 @@ pub struct AppState {
     pub ferrofluid_pool_mode: bool,
     pub flip_disc_mode: FlipDiscMode,
     pub canyon_mode: CanyonMode,
+    pub terrain_mode: SynthwaveTerrainMode,
     pub racer_mode: SynthwaveRacerMode,
     pub selected_audio_device: Option<String>,
     pub available_audio_devices: Vec<String>,
@@ -1641,6 +1685,7 @@ impl AppState {
             ferrofluid_pool_mode: false,
             flip_disc_mode: FlipDiscMode::Ripples,
             canyon_mode: CanyonMode::Prismatic,
+            terrain_mode: SynthwaveTerrainMode::OutRunTwilight,
             racer_mode: SynthwaveRacerMode::Standard,
             selected_audio_device: default_audio_device,
             available_audio_devices,
@@ -1811,6 +1856,7 @@ impl AppState {
             ferrofluid_pool_mode,
             flip_disc_mode,
             canyon_mode,
+            terrain_mode,
             racer_mode,
             selected_audio_device,
             available_audio_devices,
@@ -1963,6 +2009,7 @@ impl AppState {
         dst.ferrofluid_pool_mode = *ferrofluid_pool_mode;
         dst.flip_disc_mode = *flip_disc_mode;
         dst.canyon_mode = *canyon_mode;
+        dst.terrain_mode = *terrain_mode;
         dst.racer_mode = *racer_mode;
         clone_option_from(&mut dst.selected_audio_device, selected_audio_device);
         dst.available_audio_devices
@@ -2141,6 +2188,7 @@ impl AppState {
             ferrofluid_pool_mode: self.ferrofluid_pool_mode,
             flip_disc_mode: self.flip_disc_mode,
             canyon_mode: self.canyon_mode,
+            terrain_mode: self.terrain_mode,
             racer_mode: self.racer_mode,
             selected_audio_device: self.selected_audio_device.clone(),
             available_audio_devices: self.available_audio_devices.clone(),
@@ -2176,6 +2224,16 @@ impl AppState {
     /// updating the OSD notification and returning `true` when the active visualizer supports it.
     pub fn cycle_visualizer_variant(&mut self, forward: bool) -> bool {
         match self.visualizer_mode {
+            13 => {
+                self.terrain_mode = if forward {
+                    self.terrain_mode.next()
+                } else {
+                    self.terrain_mode.prev()
+                };
+                self.osd_text = Some(format!("Terrain: {}", self.terrain_mode.label()));
+                self.osd_timer = 2.0;
+                true
+            }
             14 => {
                 self.racer_mode = self.racer_mode.toggle();
                 self.osd_text = Some(format!("Racer: {}", self.racer_mode.label()));

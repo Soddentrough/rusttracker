@@ -161,6 +161,8 @@ impl VulkanEngine {
             _pad3: if state.ferrofluid_pool_mode { 1.0 } else { 0.0 },
             vis_variant: if state.visualizer_mode == 29 {
                 state.canyon_mode.as_u32()
+            } else if state.visualizer_mode == 13 {
+                state.terrain_mode as u32
             } else if state.visualizer_mode == 14 {
                 state.racer_mode as u32
             } else {
@@ -546,6 +548,39 @@ impl VulkanEngine {
         }
 
         let vis_def = &crate::state::VISUALIZERS[state.current_visualizer_idx];
+        if vis_def.id == 13 {
+            let lr_pair = Self::extract_stereo_lr_pair(state);
+            let bass_hint = state
+                .spectrum_data
+                .get(1..6)
+                .map(|s| s.iter().copied().fold(0.0_f32, f32::max) / 72.0)
+                .unwrap_or(0.0)
+                .clamp(0.0, 1.5);
+            let (eye, _target, _up, fov_deg) = compute_synthwave_terrain_camera(
+                uniforms.smooth_time,
+                self.last_aspect_ratio,
+                bass_hint,
+            );
+            let params = self.racer_sim.step_terrain(
+                &state.spectrum_data,
+                lr_pair,
+                state.bpm,
+                frame_dt,
+                !state.is_paused && !state.track_ended,
+                uniforms.history_cam_z,
+                uniforms.smooth_time,
+                state.terrain_mode,
+                self.last_aspect_ratio,
+                eye,
+                fov_deg,
+            );
+            self.last_racer_params = params;
+            self.queue.write_buffer(
+                &self.racer_params_buffer,
+                0,
+                bytemuck::cast_slice(&[params]),
+            );
+        }
         if vis_def.id == 14 {
             let lr_pair = Self::extract_stereo_lr_pair(state);
             let active_racer_cam = types::synthwave_racer_auto_camera(self.play_time);

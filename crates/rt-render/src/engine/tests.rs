@@ -4238,3 +4238,42 @@ fn test_splash_shortcuts_area_stays_compact_and_clears_hero_card() {
         }
     }
 }
+
+#[test]
+fn test_synthwave_terrain_modes_and_camera() {
+    use crate::engine::types::compute_synthwave_terrain_camera;
+    use crate::state::SynthwaveTerrainMode;
+
+    // 1. Mode cycling & labels
+    let mut mode = SynthwaveTerrainMode::OutRunTwilight;
+    let mut labels = Vec::new();
+    for _ in 0..SynthwaveTerrainMode::ALL.len() {
+        labels.push(mode.label());
+        mode = mode.next();
+    }
+    assert_eq!(mode, SynthwaveTerrainMode::OutRunTwilight);
+    assert_eq!(
+        labels,
+        vec!["OutRun Twilight", "Solar Eclipse", "Retro Pixel"]
+    );
+    assert_eq!(mode.prev(), SynthwaveTerrainMode::RetroPixel);
+    assert_eq!(
+        SynthwaveTerrainMode::SolarEclipse.prev(),
+        SynthwaveTerrainMode::OutRunTwilight
+    );
+
+    // 2. Camera finite guards, hover framing, and bass FOV response
+    for &t in &[0.0_f32, 3.2, f32::NAN, f32::INFINITY] {
+        for &aspect in &[16.0_f32 / 9.0, 21.0 / 9.0, 0.60, f32::NAN] {
+            let (eye, target, up, fov_deg) = compute_synthwave_terrain_camera(t, aspect, 0.6);
+            assert!(eye.is_finite() && target.is_finite() && up.is_finite());
+            assert!(fov_deg.is_finite() && (48.0..=54.0).contains(&fov_deg));
+            assert!(eye.y > 1.3 && eye.y < 2.0);
+            assert!((target.z - 40.0).abs() < 1e-4);
+            assert!((up.length() - 1.0).abs() < 1e-4);
+        }
+    }
+    let (_, _, _, fov_quiet) = compute_synthwave_terrain_camera(1.5, 16.0 / 9.0, 0.0);
+    let (_, _, _, fov_loud) = compute_synthwave_terrain_camera(1.5, 16.0 / 9.0, 1.0);
+    assert!(fov_loud > fov_quiet);
+}
