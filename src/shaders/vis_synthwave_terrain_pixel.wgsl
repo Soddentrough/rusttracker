@@ -154,9 +154,9 @@ fn sample_streetlamp(
 
 @fragment
 fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
-    let aspect = clamp(audio.aspect_ratio, 0.5, 3.5);
-    let vh = 240.0;
-    let vw = clamp(round(vh * aspect), 220.0, 560.0);
+    let aspect = clamp(audio.aspect_ratio, 0.40, 5.0);
+    let vh = clamp(round(sqrt(92160.0 / aspect)), 148.0, 360.0);
+    let vw = max(round(vh * aspect), 120.0);
     let p = floor(in.uv * vec2<f32>(vw, vh));
     let dither = bayer4(p);
 
@@ -181,8 +181,8 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let sway_px = floor(-cam_sway_x * 11.0);
     let road_cx = floor(vw * 0.5 + sway_px);
     let sun_cx = floor(vw * 0.5 + sway_px * 0.35);
-    let sun_cy = horizon_y - 24.0;
-    let sun_r = 40.0;
+    let sun_r = min(40.0, horizon_y * 0.54);
+    let sun_cy = horizon_y - sun_r * 0.60;
 
     // =========================================================================
     // 1. DUSK SKY, AURORA, STARS, CLOUDS, SHOOTING STARS & STRIPED SUN

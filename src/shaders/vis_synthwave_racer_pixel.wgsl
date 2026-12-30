@@ -518,9 +518,9 @@ fn sample_hero_f40(
 
 @fragment
 fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
-    let aspect = clamp(audio.aspect_ratio, 0.5, 3.5);
-    let vh = 240.0;
-    let vw = clamp(round(vh * aspect), 220.0, 560.0);
+    let aspect = clamp(audio.aspect_ratio, 0.40, 5.0);
+    let vh = clamp(round(sqrt(92160.0 / aspect)), 148.0, 360.0);
+    let vw = max(round(vh * aspect), 120.0);
     let p = floor(in.uv * vec2<f32>(vw, vh));
     let dither = bayer4(p);
 
@@ -543,8 +543,8 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let max_dy = max(vh - horizon_y, 1.0);
 
     let sun_cx = floor(vw * 0.50 - curve_k * vw * 0.075);
-    let sun_cy = horizon_y - 16.0;
-    let sun_r = 38.0;
+    let sun_r = min(38.0, horizon_y * 0.54);
+    let sun_cy = horizon_y - sun_r * 0.42;
 
     // =========================================================================
     // 1. DUSK OUTRUN SKY, STARS, STRIPED SUN, MOUNTAINS & CITY SKYLINE
@@ -790,7 +790,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     // =========================================================================
     let car_bob = floor(kick * 1.5);
     let car_cx = floor(vw * 0.5 + sway_x * 6.0);
-    let car_by = vh - 12.0 - car_bob;
+    let car_by = vh - max(round(vh * 0.05), 6.0) - car_bob;
     let hero = sample_hero_f40(
         p,
         car_cx,

@@ -199,7 +199,7 @@ fn vs_main_3d(in: VertexInput, @builtin(instance_index) inst_idx: u32) -> Vertex
     // Camera is at (0, 0, -6.5) with fov_y = 48 deg (tan(24 deg) = 0.445228685)
     let cam_dist0 = 6.5;
     let tan_half_fov = 0.445228685;
-    let aspect = max(audio.aspect_ratio, 0.5);
+    let aspect = max(audio.aspect_ratio, 0.25);
 
     // Subtle bass-reactive depth breathing so the 3D canyon gently surges forward on kick hits
     // while keeping dist_from_cam synchronized so screen edges stay locked.

@@ -384,8 +384,8 @@ impl VulkanEngine {
                 {
                     base_fov
                 } else if state.visualizer_mode == 13 && aspect < 1.35 {
-                    (base_fov.to_degrees() * (1.35 / aspect.clamp(0.70, 1.35)))
-                        .min(76.0)
+                    (base_fov.to_degrees() * (1.35 / aspect.clamp(0.55, 1.35)))
+                        .min(82.0)
                         .to_radians()
                 } else if aspect < 1.0 {
                     (base_fov / aspect.clamp(0.65, 1.0)).min(if is_room_vis {
@@ -404,9 +404,8 @@ impl VulkanEngine {
                 } else if let Some((eye, target, up, _)) = terrain_cam.or(racer_cam) {
                     glam::camera::rh::view::look_at_mat4(eye, target, up)
                 } else if state.visualizer_mode == 19 {
-                    let vu_t = ((aspect - 0.85) / 0.40).clamp(0.0, 1.0);
-                    let vu_smooth = vu_t * vu_t * (3.0 - 2.0 * vu_t);
-                    let cam_z = ((12.0 + 1.5 * vu_smooth) / aspect).clamp(6.2, 22.0);
+                    let vu_aspect = aspect.max(0.25);
+                    let cam_z = (0.29 + (14.26 / vu_aspect).max(5.05)).clamp(5.35, 42.0);
                     glam::camera::rh::view::look_at_mat4(
                         glam::Vec3::new(0.0, 0.0, cam_z),
                         glam::Vec3::new(0.0, 0.0, 0.0),
@@ -1023,13 +1022,8 @@ impl VulkanEngine {
                             multiview_mask: None,
                         });
 
-                    racer_hdr_pass.set_viewport(vp_x, vp_y, vp_w, vp_h, 0.0, 1.0);
-                    racer_hdr_pass.set_scissor_rect(
-                        vp_x as u32,
-                        vp_y as u32,
-                        vp_w as u32,
-                        vp_h as u32,
-                    );
+                    racer_hdr_pass.set_viewport(0.0, 0.0, w, h, 0.0, 1.0);
+                    racer_hdr_pass.set_scissor_rect(0, 0, self.config.width, self.config.height);
 
                     // Sky
                     racer_hdr_pass.set_pipeline(if is_terrain {
@@ -1212,7 +1206,7 @@ impl VulkanEngine {
                         occlusion_query_set: None,
                         multiview_mask: None,
                     });
-                    comp.set_viewport(0.0, 0.0, w, h, 0.0, 1.0);
+                    comp.set_viewport(vp_x, vp_y, vp_w, vp_h, 0.0, 1.0);
                     comp.set_scissor_rect(vp_x as u32, vp_y as u32, vp_w as u32, vp_h as u32);
                     comp.set_pipeline(&self.racer_composite_pipeline);
                     comp.set_bind_group(0, &self.racer_post_bg_composite, &[]);

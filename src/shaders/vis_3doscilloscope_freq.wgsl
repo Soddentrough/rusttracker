@@ -95,7 +95,7 @@ fn vs_main_3d(in: VertexInput, @builtin(instance_index) instance_idx: u32) -> Ve
     let cam_dist_val = 4.6;
     let cam_height = 2.2;
     let ro = vec3<f32>(0.0, cam_height, -cam_dist_val);
-    let cam_target = vec3<f32>(0.0, 0.0, 1.2);
+    let cam_target = vec3<f32>(0.0, -0.45, 1.2);
 
     let f = normalize(cam_target - ro);
     let s = normalize(cross(vec3<f32>(0.0, 1.0, 0.0), f));

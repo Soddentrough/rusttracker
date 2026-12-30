@@ -388,8 +388,7 @@ fn fs_main(in: VertexOutput3D) -> @location(0) vec4<f32> {
     let mat_id = in.mat;
     let n = normalize(in.normal);
     let vu_aspect = max(audio.aspect_ratio, 0.25);
-    let vu_smooth = smoothstep(0.85, 1.25, vu_aspect);
-    let vu_cam_z = clamp((12.0 + 1.5 * vu_smooth) / vu_aspect, 6.2, 22.0);
+    let vu_cam_z = clamp(0.29 + max(14.26 / vu_aspect, 5.05), 5.35, 42.0);
     let v = normalize(vec3<f32>(0.0, 0.0, vu_cam_z) - in.world_pos);
     let levels = in.levels;
 

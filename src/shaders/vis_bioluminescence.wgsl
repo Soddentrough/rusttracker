@@ -71,6 +71,12 @@ const WAVE_AMPS: array<vec2<f32>, 5> = array<vec2<f32>, 5>(
 
 const MOON_DIR: vec3<f32> = vec3<f32>(0.240000, 0.155000, 0.958319);
 
+fn get_moon_dir() -> vec3<f32> {
+    let aspect = max(audio.aspect_ratio, 0.25);
+    let moon_x = MOON_DIR.x * clamp(aspect / 1.15, 0.35, 1.0);
+    return normalize(vec3<f32>(moon_x, MOON_DIR.y, MOON_DIR.z));
+}
+
 fn hash21_biolum(p: vec2<f32>) -> f32 {
     var p3 = fract(vec3<f32>(p.x, p.y, p.x) * 0.1031);
     p3 += dot(p3, p3.yzx + vec3<f32>(33.33));
@@ -191,7 +197,7 @@ fn eval_night_sky(rd: vec3<f32>, time: f32, bass: f32, mids: f32, treble: f32) -
     sky += vec3<f32>(0.007, 0.095, 0.175) * surf_mist * (0.45 + bass * 0.40 + mids * 0.18);
 
     // Lunar disc & atmospheric corona
-    let moon_dir = normalize(MOON_DIR);
+    let moon_dir = get_moon_dir();
     let moon_cos = max(dot(rd, moon_dir), 0.0);
     let moon_dist = length(rd - moon_dir * moon_cos);
 
@@ -417,7 +423,7 @@ fn fs_ocean(in: OceanVertexOutput) -> @location(0) vec4<f32> {
     let sky_refl = eval_night_sky(vec3<f32>(ref_dir.x, max(ref_dir.y, 0.002), ref_dir.z), time, bass, mids, treble);
 
     // Dual-lobe moonlit specular glitter path across wave slopes
-    let moon_dir = normalize(MOON_DIR);
+    let moon_dir = get_moon_dir();
     let H = normalize(moon_dir + V);
     let NdotH = max(dot(N, H), 0.0);
     let h2 = NdotH * NdotH;

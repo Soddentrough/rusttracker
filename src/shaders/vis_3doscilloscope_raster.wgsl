@@ -104,20 +104,21 @@ fn vs_main_3d(in: VertexInput) -> VertexOutput3D {
     let abs_w = abs(wave_val);
     let boosted_w = sign(wave_val) * (abs_w * 1.65 / (1.0 + abs_w * 0.65));
 
-    // Scale coordinates into 3D world coordinates (fit width cleanly on portrait viewports)
-    let aspect = max(audio.aspect_ratio, 0.1);
-    let x = (u_coord - 0.5) * min(19.2, max(8.2 * aspect, 4.2));
+    // Scale coordinates into 3D world coordinates with perspective-balanced depth/width
+    let aspect = max(audio.aspect_ratio, 0.25);
+    let x_half = mix(9.6, 2.18, v_scrolled) * aspect;
+    let x = (u_coord - 0.5) * 2.0 * x_half;
     let y = boosted_w * 2.25 * height_taper;
-    let z = mix(9.48, -2.6, v_scrolled);
+    let z = mix(11.0, -2.7, v_scrolled);
 
     let p3 = vec3<f32>(x, y, z);
 
     // Use smooth_time so seeking never snaps the camera
-    let rot_angle = sin(audio.smooth_time * 0.2) * 0.15;
+    let rot_angle = sin(audio.smooth_time * 0.2) * 0.15 * min(aspect, 1.0);
     let cam_dist_val = 4.6;
-    let cam_height = 2.2;
+    let cam_height = 2.10;
     let ro = vec3<f32>(sin(rot_angle) * cam_dist_val, cam_height, -cos(rot_angle) * cam_dist_val);
-    let cam_target = vec3<f32>(0.0, 0.0, 1.2);
+    let cam_target = vec3<f32>(0.0, -0.55, 1.2);
 
     let f = normalize(cam_target - ro);
     let s = normalize(cross(f, vec3<f32>(0.0, 1.0, 0.0)));
@@ -220,7 +221,7 @@ fn get_wire(line_val: f32, inv_coc_05: f32, inv_coc_02_b: f32, inv_coc_01_b: f32
 fn fs_main(in: VertexOutput3D) -> @location(0) vec4<f32> {
     // Match depth wireframe lines to the actual history row count so horizontal lines sit on vertex ridges
     let hist_lines = f32(max(audio.waveform_history_size, 72u) - 1u);
-    let grid_x = clamp(floor(128.0 * min(max(audio.aspect_ratio, 0.1) / 1.5, 1.0)), 56.0, 128.0);
+    let grid_x = clamp(floor(128.0 * min(max(audio.aspect_ratio, 0.25) / 1.5, 1.0)), 48.0, 128.0);
     let grid_res = vec2<f32>(grid_x, hist_lines);
 
     // Lock horizontal wireframe lines to physical vertex rows (in.local_z = v_coord) so lines sit

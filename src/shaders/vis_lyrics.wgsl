@@ -175,8 +175,12 @@ fn vs_main_3d(in: VertexInput) -> VertexOutput3D {
         // --- 2. 3D Live FLIP Navier-Stokes Water Basin Plane (mat = 2.0) ---
         world_pos.y = get_water_surface_height(world_pos.xz);
         world_normal = get_water_surface_normal(world_pos.xz);
+    } else {
+        // --- 3. Overhead Softbox Emitter Quad (mat = 3.0) lifted out of tall portrait sky ---
+        let aspect = max(0.25, audio.aspect_ratio);
+        let lyrics_scale = max(1.0, 2.2 / aspect);
+        world_pos.y += (lyrics_scale - 1.0) * 2.4;
     }
-    // mat_id == 3.0: Overhead Softbox Emitter Quad remains fixed at (0.0, 5.2, -1.5)
 
     out.world_pos = world_pos;
     out.world_normal = world_normal;

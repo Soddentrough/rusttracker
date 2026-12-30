@@ -402,16 +402,12 @@ pub fn compute_synthwave_racer_camera(
         0.0
     };
     let (sway, roll) = synthwave_racer_car_sway(t);
-    let portrait_pull = if aspect < 1.0 {
-        ((1.0 - aspect) * 1.8).clamp(0.0, 0.9)
-    } else {
-        0.0
-    };
+    let portrait_pull = ((1.05 - aspect) * 2.2).clamp(0.0, 1.35);
 
     match mode {
         crate::state::SynthwaveRacerCamera::Chase => {
-            let cam_y = if aspect < 1.0 { 1.82 } else { 1.68 };
-            let cam_z = if aspect < 1.0 { -1.35 } else { -0.85 };
+            let cam_y = 1.68 + portrait_pull * 0.20;
+            let cam_z = -0.85 - portrait_pull * 1.15;
             let bank = (roll * 0.45).clamp(-0.030, 0.030);
             (
                 glam::Vec3::new(sway * 0.25, cam_y, cam_z),

@@ -380,9 +380,10 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let portrait_scale = max(1.0, 1.25 / aspect);
     let cam_orbit = time * 0.055;
     let cam_dist = 4.25 * portrait_scale;
-    let cam_h = (2.15 + sin(time * 0.14) * 0.08) * portrait_scale;
-    let ro = vec3<f32>(cos(cam_orbit) * cam_dist, cam_h, sin(cam_orbit) * cam_dist);
     let cam_target = vec3<f32>(0.0, 0.36, 0.0);
+    let base_h = 2.15 + sin(time * 0.14) * 0.08;
+    let cam_h = cam_target.y + (base_h - cam_target.y) * portrait_scale;
+    let ro = vec3<f32>(cos(cam_orbit) * cam_dist, cam_h, sin(cam_orbit) * cam_dist);
 
     let ww = normalize(cam_target - ro);
     let uu = normalize(cross(ww, vec3<f32>(0.0, 1.0, 0.0)));
